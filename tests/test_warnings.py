@@ -363,3 +363,38 @@ def test_an_empty_warnings_list_says_so(fake):
     respond = MagicMock()
     bot.handle_warnings(command("warnings"), respond)
     assert "Nobody is carrying" in said(respond)
+
+
+def test_tt_me_reports_the_same_rank_as_the_board(fake):
+    """Driven through the handler, not through _rank_of directly: the gap this
+    catches is a call site that forgot to pass penalties, and testing the
+    helper would have missed it."""
+    players = ladder_of(**{A: 1100, B: 1050, C: 1040})
+    import kv
+    for uid, p in players.items():
+        store.ensure_players([uid])
+        kv.pipeline([["HSET", store.player_key(uid)] + store._flatten(p)])
+    warn_times(A, 3)
+
+    respond = MagicMock()
+    bot.handle_me({"user_id": A, "text": "me", "channel_id": "C1"}, respond)
+    card = said(respond)
+    board = bot.board_text(store.all_players(), placement=1,
+                           penalties=warn.penalties())
+    assert "#3" in card, f"card should rank them third: {card}"
+    assert board.index(B) < board.index(A), "and the board agrees"
+
+
+def test_the_profile_page_ranks_them_the_same_way(fake):
+    from web.pages import profile as page_profile
+    players = ladder_of(**{A: 1100, B: 1050, C: 1040})
+    warn_times(A, 3)
+    penalties = warn.penalties()
+    ranked = sorted(((u, p) for u, p in players.items()),
+                    key=lambda i: warn.rank_key(i[0], i[1], penalties.get(i[0], 0),
+                                                elo.games_played(i[1])))
+    rank = next(i for i, (u, _) in enumerate(ranked, 1) if u == A)
+    assert rank == 3
+    html = page_profile.render(A, players[A], players, {}, [], placement_games=1,
+                               rank=rank)
+    assert "#03" in html or "#3" in html

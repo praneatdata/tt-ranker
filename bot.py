@@ -1173,7 +1173,10 @@ def handle_me(command, respond, bot_id=None):
     played = elo.games_played(player)
     decided = player["wins"] + player["losses"]
     rate = f" ({round(100 * player['wins'] / decided)}%)" if decided else ""
-    rank, total = _rank_of(uid, players)
+    # The same penalties the board sorts by. Without this a warned player's
+    # card says "#3 of 45" while /tt board has them sixth, which is the one
+    # disagreement somebody screenshots.
+    rank, total = _rank_of(uid, players, penalties=warn.penalties())
     singles = store.singles_view(player)
     singles_games = elo.games_played(singles)
     doubles = store.doubles_view(player)

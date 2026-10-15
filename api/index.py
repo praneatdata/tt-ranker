@@ -330,16 +330,22 @@ def _render_profile(uid):
     from web.pages import profile as page_profile
 
     view = _view()
-    common, data = _common(history=HISTORY_WINDOW, uid=uid, week=view == "overall")
+    common, data = _common(history=HISTORY_WINDOW, uid=uid, week=view == "overall",
+                           warnings=True)
     players = common.pop("players")
     if uid not in players:
         return errors.not_found("player"), 404, HTML
 
+    import warn
     shown = _for_view(players, view)
     placement = _placement(view)
+    # Sorted through the same key as every other board, so the "#3 on the
+    # ladder" here is the "#3" /tt board and the web ladder both show.
+    penalties = warn.penalties(data.warnings)
     ranked = sorted(((u, p) for u, p in shown.items()
                      if elo.games_played(p) >= placement),
-                    key=lambda i: (-i[1]["rating"], -elo.games_played(i[1]), i[0]))
+                    key=lambda i: warn.rank_key(i[0], i[1], penalties.get(i[0], 0),
+                                                elo.games_played(i[1])))
     rank = next((i for i, (u, _) in enumerate(ranked, 1) if u == uid), None)
 
     history = data.history
