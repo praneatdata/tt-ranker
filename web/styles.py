@@ -363,6 +363,12 @@ PIECES = """
 .form-label{font-size:.5625rem;font-weight:700;letter-spacing:.16em;text-transform:uppercase;
   color:var(--muted)}
 
+/* A ranking penalty, shaped like a streak chip because it sits beside one.
+   Down tone: it is the board telling you somebody is below where their rating
+   would put them. */
+.streak.warned{color:var(--down);background:var(--down-bg);
+  border-color:var(--down-line)}
+
 /* Streak: earned, so it is allowed a little colour. Icon, not emoji. */
 .streak{display:inline-flex;align-items:center;gap:.3rem;padding:.2rem .45rem;
   white-space:nowrap;

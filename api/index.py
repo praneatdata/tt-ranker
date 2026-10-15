@@ -292,9 +292,10 @@ def _render_matches():
 def _render_players():
     """The whole league as cards, ranked the way the board ranks them."""
     import store
+    import warn
     from web.pages import players as page_players
 
-    common, data = _common(history=HISTORY_WINDOW, week=True)
+    common, data = _common(history=HISTORY_WINDOW, week=True, warnings=True)
     players = common.pop("players")
     view = _view()
     week_delta, week_played = data.week_delta, data.week_played
@@ -305,7 +306,8 @@ def _render_players():
         query=(request.args.get("q", "") or "").strip()[:40],
         comparing=request.args.get("compare") == "1",
         compare=_picked(_for_view(players, view)),
-        slots=_slots(), titles=_titles(data), **common)
+        slots=_slots(), titles=_titles(data),
+        penalties=warn.penalties(data.warnings), **common)
     return body, 200, CACHE
 
 
@@ -485,13 +487,14 @@ def _render_ladder():
     import bot
     import page
     import store
+    import warn
 
     # Recent matches are where form, streaks and per-format weekly movement come
     # from; wallets and live pots feed the spins board. All of it arrives with
     # the players, in the same two round trips. Read-only, and the ratings in it
     # are the ones already stored — nothing is re-rated here.
     common, data = _common(history=HISTORY_WINDOW, week=True, wallets=True,
-                           fixtures=True, count=True)
+                           fixtures=True, count=True, warnings=True)
     players = common.pop("players")
     history = data.history
     view = _view()
@@ -516,6 +519,7 @@ def _render_ladder():
         week=store.week_key(),
         board=board,
         titles=_titles(data),
+        penalties=warn.penalties(data.warnings),
         **common,
     )
     return body, 200, CACHE

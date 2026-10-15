@@ -88,6 +88,8 @@ Everything is one slash command, `/tt`.
 | `/tt accept 4` · `/tt decline 4` | Answer a challenge — the DM buttons do the same |
 | `/tt challenges` | Every challenge still waiting on an answer |
 | `/tt shame` · `/tt shame @bob` | The wall of shame — results thrown out, challenges ducked |
+| `/tt warn @bob <reason>` | Admins only — warn someone. Three live ones cost them rank |
+| `/tt pardon @bob` · `/tt warnings` | Admins only — take one back · who is carrying what |
 | `/tt book` · `/tt book 6` | Fixtures — betting open, and waiting on a result · one in full |
 | `/tt wallet` | Your spins and recent moves |
 | `/tt transfer @bob 500` | Admins only — move spins between wallets |
@@ -1305,6 +1307,53 @@ settlement, every transfer — is still strictly zero-sum. The prize is small on
 purpose: a whole week of matches, every one of them a 3–0, pays out under a
 tenth of one week's stipend. `WIN_PRIZE` in [betting.py](betting.py) is the dial
 if the pool ever starts outrunning what a wallet is supposed to mean.
+
+### Warnings
+
+For the things the ladder can't see — arguing every scoreline, never
+confirming, playing up. Admins only, and a reason is required, because the
+reason goes in the DM and on the record:
+
+```
+/tt warn @bob arguing every scoreline
+/tt pardon @bob          take back their most recent one
+/tt warnings             who is carrying what, and when it lapses
+```
+
+**Three live warnings and they rank 25 lower per warning** — so three is −75,
+four is −100. It's announced in the channel and DM'd to them, with the count
+("2 of 3") and, on the third, that the penalty is now live. Each warning
+**lapses by itself seven days after it was given**, so the penalty lifts
+without anybody having to remember to lift it.
+
+**The penalty never touches the rating.** It's applied when the board is
+sorted, and the rating shown beside somebody's name is always the one they
+earned. That isn't tidiness — three separate things in this codebase would
+break if it were written into the rating:
+
+- the pool is **zero-sum**, so docking 75 points would invent 75 points of
+  deficit that no opponent gained;
+- `rerate.write()` **rebuilds every player record from the match history**, so a
+  rating written outside the match stream is erased by the next `/tt edit` or
+  `scripts/recompute.py` — silently, which is the worst way to lose a rule;
+- `undo_match` **restores a whole snapshot** of the player record, so a count
+  held there would be resurrected by undoing an unrelated match.
+
+So warnings live in their own hash and every board sorts through one
+`warn.rank_key()` — `/tt board`, `/tt me`, the weekly post, the web ladder and
+the players grid, which is four places that would otherwise drift. There are
+tests that a recompute and an undo both leave warnings standing, and that all
+four boards put a warned player in the same position.
+
+**The board says why.** A 1100 sitting below a 1050 with nothing to explain it
+is a bug report waiting to happen, so the row carries `⚠ ranked −75` next to
+the real rating. Rank *movement* also subtracts the penalty from last week's
+order — otherwise a warning given today would render as four places lost to bad
+form, which is a different accusation entirely.
+
+A warning also puts a tally on the [wall of shame](#the-wall-of-shame), which
+does **not** expire with the penalty: the wall is a record of what happened, the
+penalty is a live sanction, and they are different things.
 
 ### Running late
 

@@ -21,6 +21,8 @@ SHAME_KEY = "tt:shame"
 
 # Ordered worst-first, which is also the order the board reads in.
 KINDS = (
+    ("warned", "Warned",
+     "Warnings from an admin, for whatever the ladder cannot see", ":warning:"),
     ("rejected", "Thrown out",
      "Results they pressed “That’s wrong” on", ":wastebasket:"),
     ("ducked", "Ducked",
@@ -35,7 +37,9 @@ BY_KIND = {key: (name, blurb, icon) for key, name, blurb, icon in KINDS}
 # What each kind costs on the running total. A thrown-out result is the one that
 # actually costs somebody else something — they have to log it again — so it
 # weighs most. A challenge nobody answered might never have been seen.
-WEIGHTS = {"rejected": 3, "ducked": 2, "ghosted": 1, "bailed": 1}
+# A warning outweighs the rest: the others are things the ladder noticed on its
+# own, and this one is a person deciding something needed saying.
+WEIGHTS = {"warned": 4, "rejected": 3, "ducked": 2, "ghosted": 1, "bailed": 1}
 
 
 def _field(uid, kind):

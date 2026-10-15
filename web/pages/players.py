@@ -6,6 +6,7 @@ players still placing kept together at the end rather than mixed in at a rank
 they haven't earned.
 """
 import elo
+import warn
 
 from .. import components as c
 from .. import derive, layout
@@ -14,7 +15,7 @@ from .. import derive, layout
 def render(players, names, history=(), week="", view="", placement_games=4,
            week_delta=None, week_played=None, query="", compare=(),
            comparing=False, slots=0, log_href="", channel_hint="", updated="",
-           titles=None):
+           titles=None, penalties=None):
     """`query` narrows the grid by name. It is applied here as well as in the
     browser so the no-script path and a shared link both work; with script, the
     same box filters what is already on screen and never waits for a round
@@ -23,9 +24,11 @@ def render(players, names, history=(), week="", view="", placement_games=4,
         want = query.strip().lower()
         players = {uid: p for uid, p in players.items()
                    if want in c.display_name(uid, names).lower()}
+    penalties = penalties or {}
     ranked = sorted(((u, p) for u, p in players.items()
                      if elo.games_played(p) >= placement_games),
-                    key=lambda i: (-i[1]["rating"], -elo.games_played(i[1]), i[0]))
+                    key=lambda i: warn.rank_key(i[0], i[1], penalties.get(i[0], 0),
+                                                elo.games_played(i[1])))
     placing = sorted(((u, p) for u, p in players.items()
                       if elo.games_played(p) < placement_games),
                      key=lambda i: (-elo.games_played(i[1]), i[0]))

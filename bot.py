@@ -40,6 +40,7 @@ import parsing
 import rerate
 import shame
 import store
+import warn
 
 CONFIRM_ACTION = "tt_confirm"
 DISPUTE_ACTION = "tt_dispute"
@@ -1213,40 +1214,51 @@ def handle_me(command, respond, bot_id=None):
     respond("\n".join(lines))
 
 
-def _rank_of(uid, players=None):
+def _rank_of(uid, players=None, penalties=None):
     """(rank, ladder size) for a placed player, else (None, size)."""
-    ranked = ranked_players(store.all_players() if players is None else players)
+    ranked = ranked_players(store.all_players() if players is None else players,
+                            penalties=penalties)
     for i, (u, _) in enumerate(ranked, start=1):
         if u == uid:
             return i, len(ranked)
     return None, len(ranked)
 
 
-def ranked_players(players, placement=None):
-    """[(uid, record)] for everyone past placement, strongest first. Ties break
-    on matches played, so the person who has actually shown up ranks higher."""
+def ranked_players(players, placement=None, penalties=None):
+    """[(uid, record)] for everyone past placement, strongest first.
+
+    Ties break on matches played, so the person who has actually shown up ranks
+    higher. `penalties` is {uid: points} from warn.penalties() — subtracted at
+    sort time only, never from the rating itself. Every board on the ladder
+    sorts through warn.rank_key() so Slack and the web cannot disagree about
+    who is above whom.
+    """
     placement = PLACEMENT_GAMES if placement is None else placement
+    penalties = penalties or {}
     placed = [(u, p) for u, p in players.items() if elo.games_played(p) >= placement]
-    return sorted(placed, key=lambda item: (-item[1]["rating"],
-                                            -elo.games_played(item[1]), item[0]))
+    return sorted(placed, key=lambda item: warn.rank_key(
+        item[0], item[1], penalties.get(item[0], 0), elo.games_played(item[1])))
 
 
 def board_text(players, limit=BOARD_LIMIT, title="Table tennis ladder", view="",
-               placement=None):
+               placement=None, penalties=None):
     """The leaderboard, shared by `/tt board`, the singles board and the weekly
     post. `players` is already the right record set — pass singles views in for a
-    singles board."""
+    singles board. `penalties` ranks warned players lower without altering the
+    rating shown, and says so on the row."""
     placement = PLACEMENT_GAMES if placement is None else placement
+    penalties = penalties or {}
     if not players:
         return (f":table_tennis_paddle_and_ball: *{title}*\n"
                 "_Nobody has registered yet — `/tt register` to start it off._")
-    ranked = ranked_players(players, placement)
+    ranked = ranked_players(players, placement, penalties=penalties)
     lines = [f":table_tennis_paddle_and_ball: *{title}*"]
     for i, (uid, p) in enumerate(ranked[:limit]):
         badge = MEDALS[i] if i < 3 else f"`{i + 1:>2}.`"
         row = f"{badge}  <@{uid}> — *{p['rating']}*  ·  {p['wins']}-{p['losses']}"
         if abs(p["streak"]) >= 3:
             row += f"  ·  {fmt_streak(p['streak'])}"
+        row += warn_penalty_note(penalties.get(uid, 0))
         lines.append(row)
     if not ranked:
         lines.append(f"_No one has played {placement} games yet._")
@@ -1287,14 +1299,19 @@ def handle_board(command, respond):
     _, rest = parsing.split_subcommand(command.get("text", ""))
     wanted = rest.strip().lower()
     players = store.all_players()
+    # Warnings rank a player lower on every board, including the format ones:
+    # the sanction is about how somebody behaves, not which ladder they are on.
+    penalties = warn.penalties()
     if wanted in SINGLES_WORDS:
         text = board_text(store.singles_players(players), title="Singles ladder",
-                          view="singles", placement=SINGLES_PLACEMENT_GAMES)
+                          view="singles", placement=SINGLES_PLACEMENT_GAMES,
+                          penalties=penalties)
     elif wanted in DOUBLES_WORDS:
         text = board_text(store.doubles_players(players), title="Doubles ladder",
-                          view="doubles", placement=DOUBLES_PLACEMENT_GAMES)
+                          view="doubles", placement=DOUBLES_PLACEMENT_GAMES,
+                          penalties=penalties)
     else:
-        text = board_text(players, view="overall")
+        text = board_text(players, view="overall", penalties=penalties)
     url = ladder_url()
     respond(text + (f"\n_Live ladder: {url}_" if url else ""))
 
@@ -1583,7 +1600,8 @@ def handle_odds(command, respond, bot_id=None):
 # Gated in the handlers, so listing them to everyone else only produces a
 # padlock. `name` is the odd one: naming yourself is open to all, naming someone
 # else is not, which the line says rather than hiding the command.
-ADMIN_ONLY = frozenset({"edit", "transfer", "nudge"})
+ADMIN_ONLY = frozenset({"edit", "transfer", "nudge",
+                        "warn", "pardon", "warnings"})
 
 QUICK = (
     ("Play", (
@@ -1626,6 +1644,10 @@ QUICK = (
         ("edit", "33 21-19 11-9", "correct a logged match — also `swap`, `void`"),
         ("transfer", "@bob 500", "move spins between wallets"),
         ("nudge", "", "DM everyone who hasn't set a name"),
+        ("warn", "@bob arguing every scoreline",
+         "warn someone — three live ones cost them rank"),
+        ("pardon", "@bob", "take back their most recent warning"),
+        ("warnings", "", "who is carrying what, and when it lapses"),
     )),
 )
 
@@ -1834,6 +1856,12 @@ def handle_tt_command(ack, command, respond, client=None, context=None, logger=N
             handle_challenges(command, respond)
         elif sub == "shame":
             handle_shame(command, respond)
+        elif sub == "warn":
+            handle_warn(command, respond, client, logger=logger)
+        elif sub == "pardon":
+            handle_pardon(command, respond, client, logger=logger)
+        elif sub == "warnings":
+            handle_warnings(command, respond)
         elif sub == "bet":
             handle_bet(command, respond, client, bot_id, logger=logger)
         elif sub == "wallet":
@@ -2882,6 +2910,133 @@ def shame_text(rows, names=None, total=0):
                  "Throwing out a wrong score is the ladder working — this is for "
                  "laughs, not a charge sheet._")
     return "\n".join(lines)
+
+
+# --- warnings --------------------------------------------------------------
+
+def warn_penalty_note(points):
+    """What a penalty reads as beside a rating. Shown wherever a warned player
+    is ranked, because a 1100 sitting below a 1050 with nothing to explain it
+    is a bug report waiting to happen."""
+    return f" :warning: _ranked −{points}_" if points else ""
+
+
+def handle_warn(command, respond, client=None, logger=None):
+    """`/tt warn @bob arguing every scoreline` — admins only.
+
+    A reason is required. The list of warnings is the audit trail, and "who
+    warned me, and what for" is the first thing anybody asks.
+    """
+    caller = command["user_id"]
+    if not is_admin(caller):
+        respond(":lock: Only an admin can warn someone.")
+        return
+    _, rest = parsing.split_subcommand(command.get("text", ""))
+    mentioned = parsing.mentions_in(rest)
+    if not mentioned:
+        respond(":warning: Warn who? `/tt warn @bob arguing every scoreline`.")
+        return
+    uid = mentioned[0]
+    why = parsing.MENTION_RE.sub(" ", rest).strip()
+    if not why:
+        respond(":warning: Say what it is for — it goes in their DM and on the "
+                "record. `/tt warn <@%s> arguing every scoreline`." % uid)
+        return
+    if uid == caller:
+        respond(":person_shrugging: Warning yourself is not a disciplinary system.")
+        return
+
+    now = store.now_ist()
+    store.ensure_players([uid], now)
+    count, _warning = warn.add(uid, by=caller, why=why, now=now)
+    shame.record(uid, "warned")
+    points = warn.penalty(count)
+
+    tail = (f" That's *{count} of {warn.PENALTY_AT}*."
+            if count < warn.PENALTY_AT else
+            f" That's *{count}* — the ranking penalty is live: they sort "
+            f"*{points} lower* than their rating until one lapses.")
+    _dm(client, uid,
+        f":warning: *You've been warned* by <@{caller}>.\n>{why}\n"
+        + (f"That's {count} of {warn.PENALTY_AT}. At {warn.PENALTY_AT} you drop "
+           f"{warn.PENALTY_EACH} places' worth of rating on the board."
+           if count < warn.PENALTY_AT else
+           f"That's {count}, so you're now ranked {points} below your rating.")
+        + f" Warnings lapse after {warn.EXPIRE_DAYS} days.", logger=logger)
+    respond(f":warning: Warned <@{uid}>.{tail}")
+    _announce_warning(client, caller, uid, why, count, points, logger=logger)
+
+
+def _announce_warning(client, by, uid, why, count, points, logger=None):
+    """Said in the channel, because the ladder it affects is public and a
+    penalty nobody can see is a mystery rather than a deterrent."""
+    if not (client and HOME_CHANNEL):
+        return
+    text = (f":warning: <@{by}> warned <@{uid}> — _{why}_\n"
+            + (f"That's {count} of {warn.PENALTY_AT}."
+               if count < warn.PENALTY_AT else
+               f"That's {count}. They now rank *{points} below* their rating "
+               f"until one lapses.")
+            + f" Warnings lapse after {warn.EXPIRE_DAYS} days.")
+    try:
+        client.chat_postMessage(channel=HOME_CHANNEL, text=text)
+    except Exception as e:
+        (logger or log).warning("could not announce a warning: %s", e)
+
+
+def handle_pardon(command, respond, client=None, logger=None):
+    """`/tt pardon @bob` — drop their most recent live warning."""
+    if not is_admin(command["user_id"]):
+        respond(":lock: Only an admin can pardon a warning.")
+        return
+    _, rest = parsing.split_subcommand(command.get("text", ""))
+    mentioned = parsing.mentions_in(rest)
+    if not mentioned:
+        respond(":warning: Pardon who? `/tt pardon @bob`.")
+        return
+    uid = mentioned[0]
+    count, dropped = warn.pardon(uid)
+    if not dropped:
+        respond(f":information_source: <@{uid}> has no live warnings.")
+        return
+    points = warn.penalty(count)
+    respond(f":dove_of_peace: Pardoned <@{uid}> — _{dropped.get('why', '')}_. "
+            + (f"{count} left" if count else "Nothing left against them")
+            + (f", still ranked −{points}." if points else "."))
+    _dm(client, uid, f":dove_of_peace: <@{command['user_id']}> took back a "
+                     f"warning. You're on {count} now.", logger=logger)
+
+
+def handle_warnings(command, respond):
+    """`/tt warnings` — who is carrying what, and when it lapses."""
+    if not is_admin(command["user_id"]):
+        respond(":lock: Only an admin can see the warnings list.")
+        return
+    now = store.now_ist()
+    rows = warn.given()
+    lines = []
+    for uid, warnings in sorted(rows.items(),
+                                key=lambda i: -len(warn.live(i[1], now))):
+        held = warn.live(warnings, now)
+        if not held:
+            continue
+        points = warn.penalty(len(held))
+        detail = []
+        for w in held:
+            when = warn.expires(w)
+            lapses = f" — lapses {when:%a %-d %b, %H:%M}" if when else ""
+            detail.append(f"\n    · _{w.get('why', '')}_"
+                          f" (by <@{w.get('by', '')}>){lapses}")
+        lines.append(f"<@{uid}> — *{len(held)}*"
+                     + (f" · ranked −{points}" if points else "")
+                     + "".join(detail))
+    if not lines:
+        respond(":dove_of_peace: Nobody is carrying a warning.")
+        return
+    respond(":warning: *Live warnings*\n" + "\n".join(lines)
+            + f"\n\n_Each lapses {warn.EXPIRE_DAYS} days after it was given. "
+            f"{warn.PENALTY_AT} live ones cost {warn.PENALTY_EACH} a piece on the "
+            "board — the rating itself is never touched._")
 
 
 def handle_shame(command, respond):

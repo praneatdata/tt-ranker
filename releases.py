@@ -23,6 +23,23 @@ Release = namedtuple("Release", "date name summary changes prs")
 
 RELEASES = (
     Release(
+        "2026-10-15", "Warnings",
+        "Admins can warn a player, and three live warnings cost them rank.",
+        (
+            "`/tt warn @bob <reason>` — a reason is required, it's announced in "
+            "the channel and DM'd to them.",
+            "Three live warnings and you rank 25 lower per warning: three is "
+            "−75, four is −100. The board says `⚠ ranked −75` so nobody reads "
+            "it as a glitch.",
+            "**Your rating is never touched.** The penalty is applied when the "
+            "board is sorted; the number beside your name is always the one you "
+            "earned.",
+            "Each warning lapses by itself seven days after it was given, so "
+            "the penalty lifts without anyone having to lift it.",
+        ),
+        (),
+    ),
+    Release(
         "2026-09-22", "Winning pays, and a wall of shame",
         "Spins for taking a session, and a board for everyone who wouldn't play.",
         (

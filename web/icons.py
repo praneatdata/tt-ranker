@@ -29,6 +29,12 @@ def snow():
     return _icon('<path d="M12 3v18M4.5 7.5l15 9M19.5 7.5l-15 9"/>')
 
 
+def warn():
+    """A warning on record. A triangle, because that is what one looks like."""
+    return _icon('<path d="M12 4 2.5 20h19L12 4Z"/>'
+                 '<path d="M12 10v4"/><path d="M12 17.2v.1"/>')
+
+
 def plus():
     return _icon('<path d="M12 5v14M5 12h14"/>')
 

@@ -22,6 +22,7 @@ import betting
 import kv
 import shame
 import store
+import warn
 
 
 class PageData:
@@ -43,10 +44,11 @@ class PageData:
         self.pools = {}          # sid -> betting.pool() for every live fixture
         self.match_count = None
         self.shame = {}          # as shame.counts()
+        self.warnings = {}       # uid -> that player's warnings, raw
 
 
 def load(players=True, history=0, uid=None, uids=(), week=False, wallets=False,
-         fixtures=False, count=False, shame_rows=False):
+         fixtures=False, count=False, shame_rows=False, warnings=False):
     """Read what a page asks for. `history` is how many recent matches: the
     whole ladder's, or `uid`'s. `uids` asks for each of those players' own
     recent matches as well (the compare page), fetched once however many of
@@ -76,6 +78,11 @@ def load(players=True, history=0, uid=None, uids=(), week=False, wallets=False,
         first.append(("count", ["LLEN", store.HISTORY_KEY]))
     if shame_rows:
         first.append(("shame", ["HGETALL", shame.SHAME_KEY]))
+    if warnings:
+        # Rides in wave one with everything else, so ranking by warnings costs
+        # the page nothing — the budget pinned in tests/test_round_trips.py is
+        # trips, not keys.
+        first.append(("warnings", ["HGETALL", warn.WARN_KEY]))
     got = dict(zip([name for name, _ in first], kv.pipeline([c for _, c in first])))
 
     data.names = store.merge_names(got["handles"], got["chosen"])
@@ -88,6 +95,8 @@ def load(players=True, history=0, uid=None, uids=(), week=False, wallets=False,
         data.match_count = min(int(got["count"] or 0), store.HISTORY_LIMIT)
     if shame_rows:
         data.shame = shame.counts_from(got["shame"])
+    if warnings:
+        data.warnings = warn.given_from(got["warnings"])
 
     # --- wave two: whatever the first wave's answers point at ---------------
     uid_list = list(got["players"] or []) if players else []

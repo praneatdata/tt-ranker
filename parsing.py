@@ -63,6 +63,9 @@ SUBCOMMANDS = {
     "accept": "accept", "yes": "accept", "on": "accept",
     "decline": "decline", "nope": "decline", "no": "decline",
     "challenges": "challenges", "callouts": "challenges",
+    "warn": "warn", "caution": "warn",
+    "pardon": "pardon", "forgive": "pardon", "unwarn": "pardon",
+    "warnings": "warnings", "warned": "warnings",
     "shame": "shame", "wall": "shame", "hall-of-shame": "shame",
     "naughty": "shame",
     # An open call carries no DM, so its buttons aren't anywhere — taking one

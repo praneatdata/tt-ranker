@@ -114,6 +114,21 @@ def form_strip(results, label=True):
             f'<span class="sr-only">Recent form, oldest first: {e(said)}</span></span>')
 
 
+def penalty_chip(points, long=False):
+    """"Ranked −75", beside the rating it contradicts.
+
+    A warned player sorts below their rating, and without this that reads as a
+    bug in the board rather than a sanction. The rating shown is always the one
+    they earned; this says why it isn't where they expect to find it.
+    """
+    points = int(points or 0)
+    if not points:
+        return ""
+    text = (f"ranked {points} lower — warnings" if long
+            else f"ranked \u2212{points}")
+    return f'<span class="streak warned">{icons.warn()}{e(text)}</span>'
+
+
 def streak_badge(streak, long=False):
     """A run worth mentioning. Three is where a streak starts being one."""
     streak = int(streak or 0)

@@ -66,7 +66,9 @@ def build_message(week_key, label):
         return None
 
     players = store.all_players()
-    lines = [bot.board_text(players, title=f"Table tennis ladder · week of {label}"), ""]
+    import warn
+    lines = [bot.board_text(players, title=f"Table tennis ladder · week of {label}",
+                            penalties=warn.penalties()), ""]
 
     matches = sum(played.values())
     # Each match is counted once per player, so 2 players (or 4) share one match.

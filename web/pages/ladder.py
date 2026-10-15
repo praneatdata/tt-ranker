@@ -19,6 +19,7 @@ SVG and there are no web fonts — the type stack names Space Grotesk and Space
 Mono first and falls through to the system grotesk where they aren't installed.
 """
 import elo
+import warn
 from .. import components as c
 from .. import derive, icons, layout
 from ..components import display_name, e  # noqa: F401  (re-exported)
@@ -61,7 +62,8 @@ BOARDS = (("", "Ratings"), ("spins", "Spins"))
 def render(players, names, recent, week_delta, week_played, placement_games,
            channel_hint="", updated="", view="", spins=None, start_spins=0,
            circulating=None, filters=None, history=(), match_count=None,
-           log_href="", week="", board="", wallets=None, titles=None):
+           log_href="", week="", board="", wallets=None, titles=None,
+           penalties=None):
     """The whole page.
 
     `players` is whichever record set the view wants: singles views for the
@@ -76,9 +78,11 @@ def render(players, names, recent, week_delta, week_played, placement_games,
     beyond the players themselves. Form, per-format weekly movement and rank
     movement are all derived from it; pass none and those simply don't appear.
     """
+    penalties = penalties or {}
     ranked = sorted(((u, p) for u, p in players.items()
                      if elo.games_played(p) >= placement_games),
-                    key=lambda i: (-i[1]["rating"], -elo.games_played(i[1]), i[0]))
+                    key=lambda i: warn.rank_key(i[0], i[1], penalties.get(i[0], 0),
+                                                elo.games_played(i[1])))
     placing = sorted(((u, p) for u, p in players.items()
                       if elo.games_played(p) < placement_games),
                      key=lambda i: (-elo.games_played(i[1]), i[0]))
@@ -93,7 +97,7 @@ def render(players, names, recent, week_delta, week_played, placement_games,
         delta, played = derive.weekly(history, view, week)
     known = view == derive.OVERALL or bool(history)
     form = derive.form(history, view)
-    moves = derive.rank_movement(ranked, delta) if known else {}
+    moves = derive.rank_movement(ranked, delta, penalties) if known else {}
 
     # A table of identical opening balances tells nobody anything, so the
     # spins board — and the toggle that reaches it — appear only once somebody
@@ -113,7 +117,7 @@ def render(players, names, recent, week_delta, week_played, placement_games,
                                       delta, played, form, log_href, known,
                                       titles, view),
         "" if on_spins else _board(ranked, names, delta, played, form, moves,
-                                   known, titles, view),
+                                   known, titles, view, penalties),
         "" if on_spins else _placing(placing, names, placement_games, view),
         _of_the_week(history, week, names, view, titles),
         _recent(recent, names, players, filters or {}, view, titles),
@@ -248,12 +252,13 @@ def _featured(ranked, placing, names, placement_games, delta, played, form,
 # --- the board -------------------------------------------------------------
 
 def _board(ranked, names, delta, played, form, moves, known=True, titles=None,
-           view=""):
+           view="", penalties=None):
     """The standings. `known` is False when this view has no way to work out
     weekly movement, in which case the column simply isn't there — better than
     reporting a change of zero that nobody measured."""
     if not ranked:
         return ""
+    penalties = penalties or {}
     rows = []
     for i, (uid, player) in enumerate(ranked, start=1):
         rows.append(
@@ -265,7 +270,8 @@ def _board(ranked, names, delta, played, form, moves, known=True, titles=None,
             + c.titles_of(uid, titles, limit=1)
             + "</span>"
             + f'<span class="row-meta">{c.record(player)} &middot; '
-            f'{c.games_line(player)}{c.streak_badge(player["streak"])}</span>'
+            f'{c.games_line(player)}{c.streak_badge(player["streak"])}'
+            f'{c.penalty_chip(penalties.get(uid, 0))}</span>'
             f'<span class="row-form">'
             f'{c.form_strip(form.get(uid, ""), label=False)}</span>'
             f'<span class="row-score"><span class="rating num">{player["rating"]}</span>'

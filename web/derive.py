@@ -87,7 +87,7 @@ def weekly(history, view, week):
     return delta, played
 
 
-def rank_movement(ranked, delta):
+def rank_movement(ranked, delta, penalties=None):
     """{uid: places climbed} over a week — positive is up, negative is down.
 
     Rank isn't stored, so it is reconstructed: take each player's rating a week
@@ -102,7 +102,12 @@ def rank_movement(ranked, delta):
     """
     if not ranked or not any(delta.values()):
         return {}
-    before = sorted(((uid, player["rating"] - delta.get(uid, 0)) for uid, player in ranked),
+    # Last week's order has to carry this week's penalties too. Rebuild it from
+    # the rating alone and a warning given today reads as four places lost to
+    # bad form, which is a different accusation entirely.
+    penalties = penalties or {}
+    before = sorted(((uid, player["rating"] - delta.get(uid, 0) - penalties.get(uid, 0))
+                     for uid, player in ranked),
                     key=lambda item: (-item[1], item[0]))
     was = {uid: i for i, (uid, _) in enumerate(before)}
     return {uid: was[uid] - now for now, (uid, _) in enumerate(ranked) if uid in was}
