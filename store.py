@@ -219,6 +219,26 @@ def player_ids():
     return list(kv.smembers(PLAYERS_KEY))
 
 
+def deregister(uid):
+    """Take someone off the ladder. Returns True if they were on it.
+
+    Only the membership goes. Their record and every match they played stay
+    exactly where they are, on purpose:
+
+      * other people's ratings were earned against those results, and deleting
+        them would make the rest of the board unexplainable;
+      * `scripts/recompute.py` replays the stored history, so a missing player
+        record would be rebuilt from it anyway — and `rerate.write()` only
+        HSETs the record, it never adds anybody back to this set, so a
+        deregistered player stays off the board across a replay;
+      * `/tt history` and `/matches` keep working, with their name intact.
+
+    Playing again re-registers them, which is the right answer to somebody
+    coming back.
+    """
+    return kv.srem(PLAYERS_KEY, uid) == 1
+
+
 def all_players():
     """{uid: record} for the whole ladder — what the leaderboard ranks."""
     uids = kv.smembers(PLAYERS_KEY)

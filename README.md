@@ -90,6 +90,7 @@ Everything is one slash command, `/tt`.
 | `/tt shame` · `/tt shame @bob` | The wall of shame — results thrown out, challenges ducked |
 | `/tt warn @bob <reason>` | Admins only — warn someone. Three live ones cost them rank |
 | `/tt pardon @bob` · `/tt warnings` | Admins only — take one back · who is carrying what |
+| `/tt deregister @bob` | Admins only — take someone off the ladder when they leave |
 | `/tt book` · `/tt book 6` | Fixtures — betting open, and waiting on a result · one in full |
 | `/tt wallet` | Your spins and recent moves |
 | `/tt transfer @bob 500` | Admins only — move spins between wallets |
@@ -1307,6 +1308,23 @@ settlement, every transfer — is still strictly zero-sum. The prize is small on
 purpose: a whole week of matches, every one of them a 3–0, pays out under a
 tenth of one week's stipend. `WIN_PRIZE` in [betting.py](betting.py) is the dial
 if the pool ever starts outrunning what a wallet is supposed to mean.
+
+### When somebody leaves
+
+`/tt deregister @bob`, admins only. **Only their place on the ladder goes.**
+Every match they played stays exactly where it is, which is deliberate:
+
+- other people's ratings were earned against those results, and deleting them
+  leaves a board nobody can explain;
+- `scripts/recompute.py` replays the stored history, so a deleted record would
+  be rebuilt from it anyway — and `rerate.write()` only writes the record, it
+  never adds anybody back to the players set, so a leaver stays off the board
+  across a replay;
+- `/tt history` and `/matches` keep working, with their name intact.
+
+Their live warnings are cleared, because a sanction on somebody who has gone
+means nothing. Playing again re-registers them, which is the right answer to
+somebody coming back.
 
 ### Warnings
 

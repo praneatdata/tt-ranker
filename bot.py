@@ -1603,7 +1603,7 @@ def handle_odds(command, respond, bot_id=None):
 # Gated in the handlers, so listing them to everyone else only produces a
 # padlock. `name` is the odd one: naming yourself is open to all, naming someone
 # else is not, which the line says rather than hiding the command.
-ADMIN_ONLY = frozenset({"edit", "transfer", "nudge",
+ADMIN_ONLY = frozenset({"edit", "transfer", "nudge", "deregister",
                         "warn", "pardon", "warnings"})
 
 QUICK = (
@@ -1651,6 +1651,7 @@ QUICK = (
          "warn someone — three live ones cost them rank"),
         ("pardon", "@bob", "take back their most recent warning"),
         ("warnings", "", "who is carrying what, and when it lapses"),
+        ("deregister", "@bob", "take someone off the ladder — results stay"),
     )),
 )
 
@@ -1859,6 +1860,8 @@ def handle_tt_command(ack, command, respond, client=None, context=None, logger=N
             handle_challenges(command, respond)
         elif sub == "shame":
             handle_shame(command, respond)
+        elif sub == "deregister":
+            handle_deregister(command, respond, client, logger=logger)
         elif sub == "warn":
             handle_warn(command, respond, client, logger=logger)
         elif sub == "pardon":
@@ -2922,6 +2925,38 @@ def warn_penalty_note(points):
     is ranked, because a 1100 sitting below a 1050 with nothing to explain it
     is a bug report waiting to happen."""
     return f" :warning: _ranked −{points}_" if points else ""
+
+
+def handle_deregister(command, respond, client=None, logger=None):
+    """`/tt deregister @bob` — admins only.
+
+    For somebody who has left. Only their place on the ladder goes: the matches
+    they played stay, because everyone else's rating was earned against them and
+    a board you cannot explain is worse than a board with a leaver on it.
+    """
+    caller = command["user_id"]
+    if not is_admin(caller):
+        respond(":lock: Only an admin can take someone off the ladder.")
+        return
+    _, rest = parsing.split_subcommand(command.get("text", ""))
+    mentioned = parsing.mentions_in(rest)
+    if not mentioned:
+        respond(":warning: Deregister who? `/tt deregister @bob`.")
+        return
+    uid = mentioned[0]
+    player = store.get_player(uid)
+    if not store.deregister(uid):
+        respond(f":information_source: <@{uid}> isn't on the ladder.")
+        return
+    # A live sanction on somebody who has gone is meaningless; what they did is
+    # still on the record.
+    warn.clear(uid)
+    played = elo.games_played(player or {})
+    respond(f":wave: Took <@{uid}> off the ladder"
+            + (f" — {player['rating']} after {played} game"
+               f"{'s' if played != 1 else ''}." if played else ".")
+            + " Their matches stay on record, so everyone they played keeps a"
+              " rating that adds up. Playing again puts them back.")
 
 
 def handle_warn(command, respond, client=None, logger=None):

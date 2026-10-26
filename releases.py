@@ -23,6 +23,17 @@ Release = namedtuple("Release", "date name summary changes prs")
 
 RELEASES = (
     Release(
+        "2026-10-26", "Leaving",
+        "A way to take somebody off the ladder when they move on.",
+        (
+            "`/tt deregister @bob` — admins only. Only their place on the board "
+            "goes; every match they played stays on record.",
+            "That's on purpose: everyone else's rating was earned against those "
+            "results, and deleting them would leave a board nobody can explain.",
+        ),
+        (),
+    ),
+    Release(
         "2026-10-15", "Warnings",
         "Admins can warn a player, and three live warnings cost them rank.",
         (

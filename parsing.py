@@ -63,6 +63,8 @@ SUBCOMMANDS = {
     "accept": "accept", "yes": "accept", "on": "accept",
     "decline": "decline", "nope": "decline", "no": "decline",
     "challenges": "challenges", "callouts": "challenges",
+    "deregister": "deregister", "unregister": "deregister",
+    "remove": "deregister", "leave": "deregister",
     "warn": "warn", "caution": "warn",
     "pardon": "pardon", "forgive": "pardon", "unwarn": "pardon",
     "warnings": "warnings", "warned": "warnings",
