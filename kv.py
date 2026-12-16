@@ -16,6 +16,11 @@ Config (set in Vercel + .env, then redeploy):
 
 Unlike pr-raiser there is no degraded fallback mode — ratings have to live
 somewhere — so callers check kv_available() and say so plainly instead.
+
+Postgres: with DATABASE_URL set, the same commands go to kv_pg.execute()
+instead, which runs them inside Postgres and answers in Upstash's shapes, so
+everything above _post() is unchanged. TT_STORE=postgres|upstash forces one;
+by default Postgres wins when DATABASE_URL is set.
 """
 import os
 import ssl
@@ -75,12 +80,34 @@ def _config():
     return url, token
 
 
-def kv_available():
+def backend():
+    """'postgres', 'upstash' or None (nothing configured)."""
+    choice = (os.environ.get("TT_STORE") or "").strip().lower()
     url, token = _config()
-    return bool(url and token)
+    pg, up = bool(os.environ.get("DATABASE_URL")), bool(url and token)
+    if choice == "postgres":
+        return "postgres" if pg else None
+    if choice == "upstash":
+        return "upstash" if up else None
+    return "postgres" if pg else ("upstash" if up else None)
+
+
+def kv_available():
+    return backend() is not None
 
 
 def _post(path, payload, timeout):
+    """One command ("") or a batch ("/pipeline", "/multi-exec"), answered in
+    Upstash's JSON shapes whichever store holds the data."""
+    if backend() == "postgres":
+        import kv_pg
+        batch = path in ("/pipeline", "/multi-exec")
+        results = kv_pg.execute(payload if batch else [payload])
+        return [{"result": r} for r in results] if batch else {"result": results[0]}
+    return _upstash_post(path, payload, timeout)
+
+
+def _upstash_post(path, payload, timeout):
     url, token = _config()
     if not (url and token):
         raise RuntimeError("KV not configured")

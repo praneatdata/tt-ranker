@@ -9,23 +9,111 @@ untested.
 Values are stored as strings the way Redis does, so a test fails here for the
 same reason production would if a caller forgot to coerce an int back.
 """
+import atexit
+import json
+import os
 import re
+import uuid
 from unittest.mock import patch
 
 import kv
 
+# Differential mode: with TEST_DATABASE_URL set, every command the suite sends is
+# also run by the Postgres store (kv_pg) and the two answers must agree, so the
+# whole suite checks the Postgres interpreter against this Redis model.
+_DIFF_DB = os.environ.get("TEST_DATABASE_URL")
+_diff = {"conn": None, "schema": None}
+
+
+def _diff_conn():
+    if _diff["conn"] is None:
+        import psycopg
+        _diff["conn"] = psycopg.connect(_DIFF_DB, autocommit=True)
+        _diff["schema"] = "t_diff_" + uuid.uuid4().hex[:10]
+        atexit.register(_diff_drop)
+    return _diff["conn"], _diff["schema"]
+
+
+def _diff_drop():
+    conn, schema = _diff["conn"], _diff["schema"]
+    if conn is not None:
+        conn.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+        conn.close()
+
+
+def _normalized(cmd, result):
+    name = str(cmd[0]).upper()
+    if name == "SMEMBERS":
+        return sorted(result or [])
+    if name == "HGETALL":
+        result = result or []
+        return dict(zip(result[0::2], result[1::2]))
+    if name == "SCAN":          # pages differ by design; kv.scan's loop is tested here
+        return None
+    return result
+
 
 class FakeRedis:
-    def __init__(self):
+    def __init__(self, diff=True):
         self.data = {}   # key -> str | dict | set | list
         self.ttl = {}
+        self._pg_state = None   # fingerprint of self.data the Postgres mirror holds
+        self._diff = diff and bool(_DIFF_DB)   # False: this fake stands in for Upstash itself
 
     # --- transport ---------------------------------------------------------
 
     def post(self, path, payload, timeout=10):
-        if path in ("/pipeline", "/multi-exec"):
-            return [{"result": self.exec(cmd)} for cmd in payload]
-        return {"result": self.exec(payload)}
+        batch = path in ("/pipeline", "/multi-exec")
+        cmds = payload if batch else [payload]
+        if self._diff:
+            self._pg_mirror()
+        results = [self.exec(cmd) for cmd in cmds]
+        if self._diff:
+            self._pg_compare(cmds, results)
+        if batch:
+            return [{"result": r} for r in results]
+        return {"result": results[0]}
+
+    # --- differential mode -------------------------------------------------
+
+    def _fingerprint(self):
+        return json.dumps({k: sorted(v) if isinstance(v, set) else v for k, v in self.data.items()},
+                          sort_keys=True)
+
+    def _pg_mirror(self):
+        """Load Postgres from self.data whenever a test changed it directly."""
+        import kv_pg
+        fp = self._fingerprint()
+        if fp == self._pg_state:
+            return
+        conn, schema = _diff_conn()
+        kv_pg.install(conn, schema)
+        for table in ("kv_string", "kv_hash", "kv_set", "kv_list", "kv_expiry"):
+            conn.execute(f'TRUNCATE "{schema}".{table}')
+        load = []
+        for key, value in self.data.items():
+            if isinstance(value, str):
+                load.append(["SET", key, value])
+            elif isinstance(value, dict) and value:
+                load.append(["HSET", key, *[x for kv_ in value.items() for x in kv_]])
+            elif isinstance(value, set) and value:
+                load.append(["SADD", key, *sorted(value)])
+            elif isinstance(value, list) and value:
+                load.append(["LPUSH", key, *reversed(value)])
+        if load:
+            kv_pg.execute(load, conn=conn, name=schema)
+        self._pg_state = fp
+
+    def _pg_compare(self, cmds, results):
+        import kv_pg
+        conn, schema = _diff_conn()
+        theirs = kv_pg.execute(cmds, conn=conn, name=schema)
+        for cmd, mine, pg in zip(cmds, results, theirs):
+            a, b = _normalized(cmd, mine), _normalized(cmd, pg)
+            if a != b:
+                raise AssertionError(f"Postgres store differs from the Redis model for {cmd!r}: "
+                                     f"model={a!r} postgres={b!r}")
+        self._pg_state = self._fingerprint()
 
     def patched(self):
         return patch.object(kv, "_post", self.post)
@@ -75,6 +163,14 @@ class FakeRedis:
         page = keys[start:start + count]
         nxt = start + count
         return [str(nxt) if nxt < len(keys) else "0", page]
+
+    def do_type(self, key):
+        return {str: "string", dict: "hash", set: "set", list: "list"}.get(type(self.data.get(key)), "none")
+
+    def do_pttl(self, key):
+        if key not in self.data:
+            return -2
+        return self.ttl[key] * 1000 if key in self.ttl else -1
 
     def do_expire(self, key, seconds):
         self.ttl[key] = int(seconds)

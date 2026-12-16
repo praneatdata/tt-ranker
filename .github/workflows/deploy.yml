@@ -6,8 +6,8 @@
 #
 # Secrets (Settings > Secrets and variables > Actions):
 #   DEPLOY_SSH_KEY, DEPLOY_KNOWN_HOSTS   the gate's key and the box's host key
-#   SLACK_BOT_TOKEN, SLACK_SIGNING_SECRET, KV_REST_API_URL, KV_REST_API_TOKEN, CRON_SECRET, TT_CHANNEL,
-#   TT_CHANNEL_NAME, TT_ADMINS, TT_SHOW_ERRORS   as in .env.example (SLACK_APP_TOKEN is Socket Mode only)
+#   SLACK_BOT_TOKEN, SLACK_SIGNING_SECRET, DATABASE_URL (or, until the move, KV_REST_API_URL + KV_REST_API_TOKEN),
+#   CRON_SECRET, TT_CHANNEL, TT_CHANNEL_NAME, TT_ADMINS, TT_SHOW_ERRORS   as in .env.example
 # A secret change needs a deploy to reach the box: Actions > deploy > Run workflow.
 name: deploy
 on:
@@ -25,6 +25,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions: { contents: read }
+    services:
+      postgres:   # tests/test_kv_pg.py, and fake_kv.py's differential mode over the whole suite
+        image: postgres:17-alpine
+        env: { POSTGRES_PASSWORD: test }
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 2s --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:test@localhost:5432/postgres
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -47,7 +55,7 @@ jobs:
           SECRETS: ${{ toJSON(secrets) }}
           SHA: ${{ github.sha }}
         run: |
-          for k in DEPLOY_SSH_KEY DEPLOY_KNOWN_HOSTS SLACK_BOT_TOKEN SLACK_SIGNING_SECRET KV_REST_API_URL KV_REST_API_TOKEN; do
+          for k in DEPLOY_SSH_KEY DEPLOY_KNOWN_HOSTS SLACK_BOT_TOKEN SLACK_SIGNING_SECRET; do
             if ! jq -e --arg k "$k" '(.[$k] // "") != ""' <<<"$SECRETS" >/dev/null; then
               echo "::error::Actions secret $k is missing"; exit 1
             fi
@@ -58,7 +66,7 @@ jobs:
           chmod 600 "$d/key"
           jq -r .DEPLOY_KNOWN_HOSTS <<<"$SECRETS" >"$d/known_hosts"
           jq -r 'to_entries[]
-            | select(.key | test("^(SLACK_BOT_TOKEN|SLACK_SIGNING_SECRET|KV_REST_API_(URL|TOKEN)|UPSTASH_REDIS_REST_(URL|TOKEN)|CRON_SECRET|TT_(CHANNEL|CHANNEL_NAME|ADMINS|SHOW_ERRORS))$"))
+            | select(.key | test("^(SLACK_BOT_TOKEN|SLACK_SIGNING_SECRET|DATABASE_URL|KV_REST_API_(URL|TOKEN)|UPSTASH_REDIS_REST_(URL|TOKEN)|CRON_SECRET|TT_(CHANNEL|CHANNEL_NAME|ADMINS|SHOW_ERRORS))$"))
             | "\(.key)=\(.value)"' <<<"$SECRETS" |
             ssh -i "$d/key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
               -o UserKnownHostsFile="$d/known_hosts" -o ConnectTimeout=20 -o ServerAliveInterval=15 \

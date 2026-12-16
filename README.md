@@ -845,9 +845,13 @@ either to see what it *would* do without doing it.
 
 **vmock box (https://tt-ranker.vmock.fun).** `.github/workflows/deploy.yml` runs the
 tests on every push and pull request; a push to `main` then deploys to the box, which
-builds that commit itself and runs `api/index.py` under gunicorn, with the same Upstash
-store as Vercel. Its env comes from this repo's Actions secrets, named as in
-`.env.example`. The box runs both cron jobs too, ten minutes after Vercel's slots, so
+builds that commit itself and runs `api/index.py` under gunicorn. Its data lives in
+Postgres (`DATABASE_URL`): `kv_pg.py` runs the same Redis commands kv.py sends, inside
+Postgres, one round trip per pipeline, in Upstash's answer shapes, so nothing above
+`kv._post` changed. `scripts/migrate_upstash_to_postgres.py` copied Upstash over once and
+verified every key. With `TEST_DATABASE_URL` set, the whole test suite also checks each
+command against Postgres (tests/fake_kv.py). Its env comes from this repo's Actions
+secrets, named as in `.env.example`. The box runs both cron jobs too, ten minutes after Vercel's slots, so
 whichever comes second is a no-op. After changing a secret, run the workflow again
 (Actions → deploy → Run workflow).
 

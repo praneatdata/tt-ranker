@@ -17,3 +17,7 @@ os.environ.setdefault("SLACK_BOT_TOKEN", "xoxb-test-token")
 os.environ.setdefault("SLACK_SIGNING_SECRET", "test-signing-secret")
 os.environ["KV_REST_API_URL"] = "https://fake.upstash.io"
 os.environ["KV_REST_API_TOKEN"] = "fake-token"
+# Tests talk to tests/fake_kv.py, never to a real Postgres from a developer's .env
+# (tests/test_kv_pg.py opts in through TEST_DATABASE_URL).
+for _name in ("DATABASE_URL", "TT_STORE", "TT_DB_SCHEMA"):
+    os.environ.pop(_name, None)
