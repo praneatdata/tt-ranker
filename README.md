@@ -843,6 +843,14 @@ Both are safe to call by hand — the weekly post claims its week and the sweep
 claims each match, so a retry can't double-post or double-rate. Add `?dry=1` to
 either to see what it *would* do without doing it.
 
+**vmock box (https://tt-ranker.vmock.fun).** `.github/workflows/deploy.yml` runs the
+tests on every push and pull request; a push to `main` then deploys to the box, which
+builds that commit itself and runs `api/index.py` under gunicorn, with the same Upstash
+store as Vercel. Its env comes from this repo's Actions secrets, named as in
+`.env.example`. The box runs both cron jobs too, ten minutes after Vercel's slots, so
+whichever comes second is a no-op. After changing a secret, run the workflow again
+(Actions → deploy → Run workflow).
+
 **Local (Socket Mode).** No public URL needed; enable Socket Mode on the app and
 add an app-level token with `connections:write`.
 

@@ -24,7 +24,7 @@ features:
       description: Call someone out, and agree how long the session runs
   slash_commands:
     - command: /tt
-      url: https://tt-ranker.vercel.app/slack/events
+      url: https://tt-ranker.vmock.fun/slack/events
       description: Log a table tennis match and track the ladder
       usage_hint: log  ·  log @opponent 11-7 9-11 11-5  ·  board  ·  me  ·  help
       should_escape: true
@@ -45,9 +45,9 @@ settings:
     # Required: the Confirm / That's wrong buttons and the log form are
     # interactive components.
     is_enabled: true
-    request_url: https://tt-ranker.vercel.app/slack/events
+    request_url: https://tt-ranker.vmock.fun/slack/events
   event_subscriptions:
-    request_url: https://tt-ranker.vercel.app/slack/events
+    request_url: https://tt-ranker.vmock.fun/slack/events
     bot_events:
       # Joining the ladder's home channel (TT_CHANNEL) puts you on the ladder.
       # The bot reads no messages — this is the only event it subscribes to.
