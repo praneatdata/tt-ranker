@@ -1,11 +1,9 @@
 """
 HTTP entry point: Slack's events, the web pages, /debug and /cron/*. gunicorn serves `app`.
 
-Routes go by the path's *suffix*, so anything in front of it is fine
-('/api/index/slack/events' is what Vercel used to send).
+Routes go by the path's *suffix*, so anything in front of it is fine.
 
-Requires SLACK_BOT_TOKEN, SLACK_SIGNING_SECRET and a store: DATABASE_URL, or the
-KV_REST_API_* pair.
+Requires SLACK_BOT_TOKEN, SLACK_SIGNING_SECRET and DATABASE_URL.
 """
 import logging
 import os
@@ -20,11 +18,9 @@ log = logging.getLogger("tt-ranker")
 app = Flask(__name__)
 
 # Initialize guarded, so a misconfiguration (missing env var, import problem)
-# surfaces as a readable error instead of an opaque FUNCTION_INVOCATION_FAILED.
+# surfaces as a readable error.
 _init_error = None
 try:
-    # NB: must not be named `handler` — Vercel's Python runtime treats a
-    # module-level `handler` as a BaseHTTPRequestHandler class.
     from slack_bolt.adapter.flask import SlackRequestHandler
 
     from bot import build_app
@@ -43,18 +39,12 @@ def _debug_payload(observed_path):
     import standings
     import store
 
-    required = ("SLACK_BOT_TOKEN", "SLACK_SIGNING_SECRET", "KV_REST_API_URL",
-                "KV_REST_API_TOKEN", "CRON_SECRET", "TT_CHANNEL", "TT_ADMINS")
+    required = ("SLACK_BOT_TOKEN", "SLACK_SIGNING_SECRET", "DATABASE_URL", "CRON_SECRET",
+                "TT_CHANNEL", "TT_ADMINS")
     payload = {
         "commit": os.environ.get("VERCEL_GIT_COMMIT_SHA", "unknown")[:7],
-        # Which deployment answered, and which env's variables it was built with.
-        # An env var only reaches a *new* deployment, so "I set it and it's still
-        # false" is nearly always an old deployment still serving — without these
-        # two fields that is indistinguishable from the variable being wrong.
-        "deployment": os.environ.get("VERCEL_DEPLOYMENT_ID", "local"),
-        "vercel_env": os.environ.get("VERCEL_ENV", "local"),
         "python": sys.version.split()[0],
-        "observed_path": observed_path,  # what Vercel actually handed Flask
+        "observed_path": observed_path,
         "env": {name: bool(os.environ.get(name)) for name in required},
         "kv_configured": kv.kv_available(),
         "init_ok": _init_error is None,
@@ -147,11 +137,8 @@ def _filtered_matches(players, history=()):
 
 
 HTML = {"Content-Type": "text/html; charset=utf-8"}
-# Long enough that a channel-wide click isn't a thundering herd, short enough
-# that the page still reads as live. s-maxage is what makes that true: Vercel's
-# CDN only caches a function's response when Cache-Control carries it, so with
-# max-age alone every one of those clicks ran the function and read Redis in
-# full. max-age stays for the browser.
+# Long enough that a channel-wide click isn't a thundering herd, short enough that the page
+# still reads as live. s-maxage is for a shared cache in front of the server, if there is one.
 CACHE = dict(HTML, **{"Cache-Control":
                       "public, max-age=15, s-maxage=15, stale-while-revalidate=60"})
 
@@ -539,7 +526,7 @@ def route(subpath):
         if _init_error:
             return {"error": "app failed to initialize; see GET /"}, 500
         # Slack retries an event when our first response misses its 3s ack
-        # deadline (common on serverless cold starts). That first invocation
+        # deadline. That first invocation
         # still runs to completion, so ack retried *event* deliveries without
         # reprocessing. Slash commands and button presses are not retried this
         # way, and url_verification is a setup handshake — never skip those.
@@ -604,8 +591,7 @@ def route(subpath):
     return errors.not_found(), 404, HTML
 
 
-# Vercel may hand Flask the original path or the rewrite destination with the
-# original appended, so every route is matched on the tail of the path.
+# Every route is matched on the tail of the path.
 # Mapped to the functions themselves, not to wrappers: the no-database check
 # below asks whether this page is _render_log, and a lambda never is.
 PAGES = {"ladder": _render_ladder, "matches": _render_matches,

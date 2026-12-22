@@ -122,9 +122,9 @@ def test_without_a_channel_it_says_which_var_is_missing(fake, client, monkeypatc
 # --- diagnostics -----------------------------------------------------------
 
 def test_cron_calls_are_told_apart_from_manual_ones(fake):
-    standings.record_invocation("vercel-cron/1.0")
+    standings.record_invocation("tt-ranker-standings.timer")
     standings.record_invocation("curl/8.0")
-    standings.record_invocation("vercel-cron/1.0", authorized=False)
+    standings.record_invocation("tt-ranker-standings.timer", authorized=False)
     log = standings.invocation_log()
     assert log["cron_count"] == "2" and log["other_count"] == "1"
     assert "last_denied_at" in log
@@ -133,7 +133,7 @@ def test_cron_calls_are_told_apart_from_manual_ones(fake):
 def test_diagnostics_never_break_the_run_they_measure(fake, monkeypatch):
     monkeypatch.setattr(standings.kv, "hset_many",
                         MagicMock(side_effect=RuntimeError("kv down")))
-    standings.record_invocation("vercel-cron/1.0")  # must not raise
+    standings.record_invocation("tt-ranker-standings.timer")  # must not raise
 
 
 # --- payday ----------------------------------------------------------------
@@ -164,7 +164,7 @@ def test_payday_does_not_need_a_channel(fake, monkeypatch):
 
 
 def test_whichever_cron_fires_first_pays_and_the_rest_are_no_ops(fake, monkeypatch):
-    """Vercel has skipped scheduled invocations before, so both jobs try."""
+    """A timer can miss a run, so both jobs try."""
     import betting
     monkeypatch.setattr(betting, "WEEKLY_STIPEND", 1000)
     store.ensure_players([A])

@@ -3,7 +3,7 @@ TT Ranker — shared bot logic, host-agnostic.
 
 Entry points:
   socket_mode.py — Socket Mode (local dev / Docker), no public URL needed.
-  api/index.py   — HTTP Events API (Vercel serverless).
+  api/index.py   — HTTP Events API (the server).
 
 One slash command, `/tt`, with subcommands. Several slash commands would each
 need their own manifest entry and their own Slack re-install every time one is
@@ -70,7 +70,7 @@ SYNC_LIMIT = 500
 MEDALS = (":first_place_medal:", ":second_place_medal:", ":third_place_medal:")
 
 NO_KV = (":warning: No database is configured, so I can't track ratings. "
-         "Set `KV_REST_API_URL` and `KV_REST_API_TOKEN` and redeploy.")
+         "Set `DATABASE_URL` and redeploy.")
 
 
 # --- formatting ------------------------------------------------------------
@@ -799,17 +799,8 @@ def handle_name(command, respond, client=None, context=None, logger=None):
 
 
 def ladder_url():
-    """Where the public ladder lives, if the deployment knows its own address.
-
-    Order matters. VERCEL_URL is the *deployment* address — a fresh
-    tt-ranker-8ypc8rubm-… host on every push — so a link built from it is dead
-    the next time anyone deploys, and it may sit behind deployment protection.
-    VERCEL_PROJECT_PRODUCTION_URL is the stable one people should be sent to.
-    TT_PUBLIC_URL overrides both, for a custom domain.
-    """
-    base = (os.environ.get("TT_PUBLIC_URL")
-            or os.environ.get("VERCEL_PROJECT_PRODUCTION_URL")
-            or os.environ.get("VERCEL_URL", ""))
+    """The public ladder's address (from TT_PUBLIC_URL), or "" when that isn't set."""
+    base = os.environ.get("TT_PUBLIC_URL", "")
     if not base:
         return ""
     if not base.startswith("http"):
@@ -1892,9 +1883,8 @@ def handle_tt_command(ack, command, respond, client=None, context=None, logger=N
 def build_app(process_before_response=False, token_verification=True):
     """Build a Bolt App wired with the `/tt` command and the match buttons.
 
-    process_before_response=True is required on serverless hosts (Vercel):
-    listeners must finish before the HTTP response is returned, because the
-    process is frozen the moment it responds.
+    process_before_response=True finishes a listener's work before the HTTP
+    response. The server runs without it: Slack hears back at ack().
     """
     # The corporate TLS proxy (VMock CA) re-signs certificates without the
     # Authority Key Identifier extension, which Python 3.13+'s strict

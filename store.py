@@ -767,8 +767,7 @@ def week_movement(key=None, when=None):
     its key or by any datetime inside it.
 
     Incremented as matches are confirmed, the way pr-raiser counts PRs — a
-    weekly scan over history would grow without bound and eventually outlive the
-    serverless timeout.
+    weekly scan over history would grow without bound.
     """
     wk = key or week_key(when)
     delta, played = kv.pipeline(week_reads(wk))

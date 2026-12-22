@@ -1,7 +1,6 @@
-"""How many times each flow goes to Redis — a budget, asserted.
+"""How many times each flow goes to the database — a budget, asserted.
 
-Every trip to Upstash is an HTTPS request from a serverless function, and every
-command in it is billed. Those costs used to be invisible until a page got slow,
+Every trip goes over the network. Those costs used to be invisible until a page got slow,
 so they are pinned here the way the help list is pinned to the parser: a change
 that adds a trip to a hot path has to say so by changing a number below.
 
@@ -126,7 +125,7 @@ def test_a_page_costs_the_same_trips_however_big_the_ladder(app, fake, path):
 
 
 def test_the_ladder_reads_its_matches_as_one_command(app, fake):
-    """Upstash bills per command, pipelined or not: 120 GETs is 120 bills."""
+    """One MGET does the work of 120 GETs."""
     seed(n_matches=60)
     fake.reset()
     app.get("/ladder")
@@ -147,7 +146,7 @@ def test_a_cold_title_cache_costs_one_write_not_a_second_read(app, fake):
 
 
 def test_the_page_is_cacheable_at_the_edge(app, fake):
-    """Vercel only caches a function's response on its CDN with s-maxage."""
+    """A shared cache in front of the server goes by s-maxage."""
     seed()
     header = app.get("/ladder").headers["Cache-Control"]
     assert "s-maxage=" in header and "public" in header
@@ -232,12 +231,6 @@ def test_mget_splits_big_reads_but_keeps_one_trip(fake, monkeypatch):
     fake.reset()
     assert kv.mget([f"k{i}" for i in range(5)] + ["nope"]) == ["0", "1", "2", "3", "4", None]
     assert fake.trips == [("/pipeline", ["MGET", "MGET", "MGET"])]
-
-
-def test_a_discarded_transaction_is_an_error_not_an_empty_success(monkeypatch):
-    monkeypatch.setattr(kv, "_post", lambda path, payload, timeout: {"error": "EXECABORT"})
-    with pytest.raises(RuntimeError, match="EXECABORT"):
-        kv.pipeline([["SET", "a", "1"]], atomic=True)
 
 
 def test_the_undo_snapshot_lives_beside_the_match(fake):

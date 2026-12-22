@@ -24,8 +24,8 @@ def not_found(what="page"):
 
 def no_database():
     return _page("Not configured — RALLY", "No database yet",
-                 "The ladder has nowhere to keep ratings. Set KV_REST_API_URL "
-                 "and KV_REST_API_TOKEN, redeploy, and this fills in.")
+                 "The ladder has nowhere to keep ratings. Set DATABASE_URL, "
+                 "redeploy, and this fills in.")
 
 
 def broken(detail=""):

@@ -46,7 +46,7 @@ def test_the_document_carries_a_path_and_not_the_bytes():
 
 
 @pytest.mark.parametrize("path", ["/mark.png", "/api/index/mark.png"])
-def test_the_mark_is_served_whichever_path_vercel_hands_us(app, path):
+def test_the_mark_is_served_whatever_is_in_front_of_the_path(app, path):
     response = app.get(path)
     assert response.status_code == 200
     assert response.headers["Content-Type"] == "image/png"

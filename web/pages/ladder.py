@@ -13,8 +13,7 @@ those pieces.
 Nothing here reads the database or talks to Slack. Every input is passed in, so
 the whole page renders inside a test with neither running.
 
-No external requests: the page is built inside a Vercel function and a strict
-corporate network is assumed, so the stylesheet is inline, the icons are inline
+No external requests: a strict corporate network is assumed, so the stylesheet is inline, the icons are inline
 SVG and there are no web fonts — the type stack names Space Grotesk and Space
 Mono first and falls through to the system grotesk where they aren't installed.
 """

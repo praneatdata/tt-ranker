@@ -687,7 +687,7 @@ Slack ──▶ /slack/events ──▶ api/index.py (Flask under gunicorn)
                                  ├─▶ elo.py        the rating maths, pure functions
                                  ├─▶ store.py      players, pending queue, apply & undo
                                  ├─▶ prefetch.py   everything a web page reads, in two trips
-                                 ├─▶ kv.py         Upstash Redis REST — no SDK
+                                 ├─▶ kv.py         Redis-style commands, kept in Postgres
                                  └─▶ standings.py  weekly post + the auto-confirm sweep
                                           ▲
                                    server timers ┘
@@ -703,7 +703,8 @@ Slack ──▶ /slack/events ──▶ api/index.py (Flask under gunicorn)
 | [page.py](page.py) | The public ladder page — pure rendering, no database. |
 | [standings.py](standings.py) | Weekly standings post, payday, and the daily sweeps. |
 | [prefetch.py](prefetch.py) | Everything a web page reads, batched into two round trips. |
-| [kv.py](kv.py) | Minimal Upstash Redis REST client: pipelines, transactions, `MGET`. |
+| [kv.py](kv.py) | The store's Redis-style commands: pipelines, transactions, `MGET`. |
+| [kv_pg.py](kv_pg.py) | Runs those commands inside Postgres, one round trip per batch. |
 | [api/index.py](api/index.py) | HTTP entry point; also serves `/debug` and `/cron/*`. |
 | [socket_mode.py](socket_mode.py) | Socket Mode entry point for local dev (no public URL). |
 | [manifest.yaml](manifest.yaml) | Slack app manifest (scopes, command, events, interactivity). |
@@ -745,8 +746,7 @@ Races are handled with atomic claims rather than locks: `SADD` returning 1
 registers a player exactly once, and `SREM` returning 1 means exactly one of two
 people hitting **Confirm** at the same instant gets to rate the match.
 
-**Round trips.** Every call to Upstash is an HTTPS request from a serverless
-function, and every command in it is billed — inside a pipeline too. So reads
+**Round trips.** Every call to the database is a trip over the network. So reads
 are batched: a web page is two round trips whatever the size of the ladder,
 matches come back through one `MGET` rather than a `GET` each, and a confirmed
 result is written as one `/multi-exec` transaction. The budget for each hot path
@@ -771,8 +771,7 @@ that adds a trip has to change a number there to pass.
 ### 2. Database
 
 Any Postgres: put its connection string in `DATABASE_URL`, and the tables are created
-on first use. Upstash Redis works too, with `KV_REST_API_URL` and `KV_REST_API_TOKEN`.
-When both are set, `TT_STORE=postgres|upstash` picks one.
+on first use.
 
 ### 3. Settings
 
@@ -782,7 +781,7 @@ In production these are the repo's Actions secrets (**Settings → Secrets and v
 |---|---|
 | `SLACK_BOT_TOKEN` | always |
 | `SLACK_SIGNING_SECRET` | always — verifies requests really came from Slack |
-| `DATABASE_URL`, or `KV_REST_API_URL` / `KV_REST_API_TOKEN` | always — the database, see above |
+| `DATABASE_URL` | always — the database, see above |
 | `TT_CHANNEL` | the ladder's home channel — weekly standings land here, and joining it registers you |
 | `CRON_SECRET` | authenticates `/cron/*` |
 | `TT_ADMINS` | optional — ids who can record a result without confirmation |
@@ -845,10 +844,7 @@ either to see what it *would* do without doing it.
 **Production (https://tt-ranker.vmock.fun).** `.github/workflows/deploy.yml` runs the
 tests on every push and pull request; a push to `main` then deploys to our server, which
 builds that commit itself and runs `api/index.py` under gunicorn. Its data lives in
-Postgres (`DATABASE_URL`): `kv_pg.py` runs the same Redis commands kv.py sends, inside
-Postgres, one round trip per pipeline, in Upstash's answer shapes, so nothing above
-`kv._post` changed. `scripts/migrate_upstash_to_postgres.py` copied Upstash over once and
-verified every key. With `TEST_DATABASE_URL` set, the whole test suite also checks each
+Postgres (`DATABASE_URL`). With `TEST_DATABASE_URL` set, the whole test suite also checks each
 command against Postgres (tests/fake_kv.py). Its env comes from this repo's Actions
 secrets, named as in `.env.example`. After changing a secret, run the workflow again
 (Actions → deploy → Run workflow).

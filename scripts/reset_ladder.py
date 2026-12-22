@@ -5,10 +5,7 @@ For clearing out test data before onboarding real players, or starting a fresh
 season. It is NOT an emergency tool: there is no undo, and `tt:match:*` holds
 the only record of what anyone ever played.
 
-**Why this exists instead of FLUSHDB.** This Redis is shared with pr-raiser,
-whose keys (`prwatch:*`, `prnotif:*`, `prlb:*`) live right next to the ladder's.
-FLUSHDB would take its PR watchers and leaderboard totals with it. This deletes
-by prefix and refuses to touch a key that isn't the ladder's.
+It deletes by prefix and refuses to touch a key that isn't the ladder's.
 
 Usage — dry run first, it is the default:
 
@@ -21,9 +18,7 @@ rating, registration and result alone. That is usually what you want: a stuck
 pending queue is common, and wiping registrations to fix it makes everybody
 re-join for nothing.
 
-Reads KV_REST_API_URL / KV_REST_API_TOKEN from the environment or .env, so point
-it at the same credentials Vercel uses. Behind a TLS-intercepting proxy, also
-set REQUESTS_CA_BUNDLE=vmock-ca.crt.
+Reads DATABASE_URL from the environment or .env.
 """
 import os
 import sys
@@ -54,8 +49,7 @@ def summarise(keys):
 
 def main(argv):
     if not kv.kv_available():
-        sys.exit("No KV configured. Set KV_REST_API_URL and KV_REST_API_TOKEN "
-                 "(copy them from the Vercel project, or a .env alongside this repo).")
+        sys.exit("No database configured. Set DATABASE_URL.")
 
     pending_only = "--pending-only" in argv
     scope = f"{PREFIX}pending*" if pending_only else f"{PREFIX}*"

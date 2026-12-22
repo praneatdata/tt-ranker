@@ -1,11 +1,9 @@
 """
 The Postgres store: the Redis commands kv.py sends, run by Postgres itself.
 
-kv.py builds Redis commands (["HSET", key, field, value], ...) and, on Upstash,
-sends them over its REST API. With DATABASE_URL set it sends the same commands
-here instead: kv_exec(cmds jsonb) interprets a whole batch inside the database
-and answers in Upstash's shapes (strings, integers, null, flat HGETALL arrays),
-so nothing above kv._post changes. One batch is one round trip and one
+kv.py builds Redis commands (["HSET", key, field, value], ...). kv_exec(cmds jsonb)
+interprets a whole batch of them inside the database and answers in Redis's shapes
+(strings, integers, null, flat HGETALL arrays). One batch is one round trip and one
 transaction, so a pipeline costs what a single command does, and `atomic`
 batches (MULTI/EXEC) need nothing extra. Batches that write take turns on one
 lock, as they do in Redis, so two that touch the same keys can't deadlock.
@@ -26,8 +24,7 @@ import requests
 
 
 class KVError(requests.RequestException):
-    """A Postgres store call failed. A RequestException, like every Upstash
-    transport error, so callers' existing handlers cover both stores."""
+    """A store call failed. A RequestException, because that is what the callers catch."""
 
 
 READ_ONLY = frozenset({"GET", "MGET", "EXISTS", "TTL", "PTTL", "TYPE", "SCAN", "HGET", "HMGET", "HGETALL",

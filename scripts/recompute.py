@@ -48,7 +48,7 @@ from rerate import load_history, replay
 
 def main(argv):
     if not kv.kv_available():
-        sys.exit("No KV configured. Set KV_REST_API_URL and KV_REST_API_TOKEN.")
+        sys.exit("No database configured. Set DATABASE_URL.")
 
     blobs, missing = load_history()
     if not blobs:

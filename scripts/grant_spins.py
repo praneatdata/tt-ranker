@@ -32,7 +32,7 @@ import kv
 
 def main(argv):
     if not kv.kv_available():
-        sys.exit("No KV configured. Set KV_REST_API_URL and KV_REST_API_TOKEN.")
+        sys.exit("No database configured. Set DATABASE_URL.")
     if "--each" not in argv:
         sys.exit(__doc__.strip())
     try:

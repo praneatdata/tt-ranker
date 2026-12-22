@@ -30,7 +30,7 @@ def hero(html):
 # --- self-containment ------------------------------------------------------
 
 def test_the_page_makes_no_external_requests():
-    """It renders inside a Vercel function behind whatever network the viewer
+    """It renders behind whatever network the viewer
     has; a web font or CDN would be a blank page waiting to happen."""
     html = render({"U1": P(1042, 6, 2, 14, 6)}, {"U1": "Sagnik"})
     assert "http://" not in html and "https://" not in html

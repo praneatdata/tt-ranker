@@ -57,22 +57,11 @@ def test_the_root_is_a_health_check(app):
 
 
 @pytest.mark.parametrize("path", ["/debug", "/api/index/debug"])
-def test_debug_works_whichever_path_vercel_hands_us(app, path):
-    """Vercel may deliver the original path or the rewrite destination."""
+def test_debug_works_whatever_is_in_front_of_it(app, path):
     payload = app.get(path).get_json()
     assert payload["init_ok"] is True
     assert payload["observed_path"] == path
     assert payload["env"]["SLACK_BOT_TOKEN"] is True
-
-
-def test_debug_identifies_which_deployment_answered(app, monkeypatch):
-    """Without this, "I set the variable and it's still false" can't be told
-    apart from an older deployment still serving traffic."""
-    monkeypatch.setenv("VERCEL_DEPLOYMENT_ID", "dpl_abc123")
-    monkeypatch.setenv("VERCEL_ENV", "production")
-    payload = app.get("/debug").get_json()
-    assert payload["deployment"] == "dpl_abc123"
-    assert payload["vercel_env"] == "production"
 
 
 def test_debug_reports_the_ladder_on_request(app, fake):
@@ -107,7 +96,7 @@ def test_a_rejected_call_is_still_recorded(app, fake, monkeypatch):
     """Otherwise a scheduler call that was turned away looks like one that never
     happened at all."""
     monkeypatch.setenv("CRON_SECRET", "s3cret")
-    app.get("/cron/standings", headers={"User-Agent": "vercel-cron/1.0"})
+    app.get("/cron/standings", headers={"User-Agent": "tt-ranker-standings.timer"})
     assert "last_denied_at" in standings.invocation_log()
 
 
@@ -209,9 +198,8 @@ PAGE_PATHS = ["/matches", "/players", "/stats", "/log"]
 
 @pytest.mark.parametrize("path", PAGE_PATHS)
 @pytest.mark.parametrize("prefix", ["", "/api/index"])
-def test_a_page_answers_on_either_path_vercel_may_deliver(app, fake, path, prefix):
-    """Vercel hands Flask the original path or the rewrite destination, so
-    every page is matched on the tail — the same rule /ladder lives by."""
+def test_a_page_answers_whatever_is_in_front_of_it(app, fake, path, prefix):
+    """Every page is matched on the tail — the same rule /ladder lives by."""
     with patch("bot.refresh_names"):
         assert app.get(prefix + path).status_code == 200
 
@@ -242,18 +230,16 @@ def test_the_root_is_still_the_health_check(app, fake):
 
 
 def test_a_page_says_so_when_there_is_no_database(app, monkeypatch):
-    """Without the KV pair there is nowhere for a rating to live; each page
-    says which variables are missing rather than rendering an empty shell."""
-    monkeypatch.delenv("KV_REST_API_URL", raising=False)
-    monkeypatch.delenv("UPSTASH_REDIS_REST_URL", raising=False)
+    """Without it there is nowhere for a rating to live; each page says which
+    variable is missing rather than rendering an empty shell."""
+    monkeypatch.delenv("DATABASE_URL")
     with patch("bot.refresh_names"):
         answer = app.get("/players")
-    assert answer.status_code == 503 and b"KV_REST_API_URL" in answer.data
+    assert answer.status_code == 503 and b"DATABASE_URL" in answer.data
 
 
 def test_the_log_page_needs_no_database_at_all(app, monkeypatch):
-    monkeypatch.delenv("KV_REST_API_URL", raising=False)
-    monkeypatch.delenv("UPSTASH_REDIS_REST_URL", raising=False)
+    monkeypatch.delenv("DATABASE_URL")
     assert app.get("/log").status_code == 200
 
 

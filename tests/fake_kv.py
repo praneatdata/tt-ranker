@@ -54,11 +54,11 @@ def _normalized(cmd, result):
 
 
 class FakeRedis:
-    def __init__(self, diff=True):
+    def __init__(self):
         self.data = {}   # key -> str | dict | set | list
         self.ttl = {}
         self._pg_state = None   # fingerprint of self.data the Postgres mirror holds
-        self._diff = diff and bool(_DIFF_DB)   # False: this fake stands in for Upstash itself
+        self._diff = bool(_DIFF_DB)
 
     # --- transport ---------------------------------------------------------
 

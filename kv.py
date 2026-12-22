@@ -1,171 +1,61 @@
 """
-Tiny Upstash-Redis REST client — the whole database for tt-ranker.
+The whole database for tt-ranker: Redis-style commands, kept in Postgres.
 
-No SDK, no deps beyond requests: Upstash takes one command as a JSON array over
-HTTP, which suits Vercel's serverless runtime, where a pooled DB connection has
-nowhere to live between invocations.
+The bot speaks Redis (hashes, sets, lists, counters, keys with a TTL). kv_pg.execute()
+runs a batch of such commands inside Postgres (DATABASE_URL), in one round trip and one
+transaction.
 
-`pipeline()` matters more here than it did in pr-raiser: confirming a doubles
-match reads four player records and writes four more, and at ~30ms a round trip
-that is the difference between a snappy button and a spinner.
-
-Config (set in Vercel + .env, then redeploy):
-  KV_REST_API_URL / KV_REST_API_TOKEN                 (Upstash via the Vercel
-                                                       Marketplace integration), or
-  UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN   (Upstash direct)
-
-Unlike pr-raiser there is no degraded fallback mode — ratings have to live
-somewhere — so callers check kv_available() and say so plainly instead.
-
-Postgres: with DATABASE_URL set, the same commands go to kv_pg.execute()
-instead, which runs them inside Postgres and answers in Upstash's shapes, so
-everything above _post() is unchanged. TT_STORE=postgres|upstash forces one;
-by default Postgres wins when DATABASE_URL is set.
+There is no degraded fallback mode — ratings have to live somewhere — so callers check
+kv_available() and say so plainly instead.
 """
 import os
-import ssl
-
-import requests
-from requests.adapters import HTTPAdapter
-
-try:
-    from urllib3.util.ssl_ import create_urllib3_context
-except ImportError:  # pragma: no cover - urllib3 always ships with requests
-    create_urllib3_context = None
-
-
-class _RelaxedStrictAdapter(HTTPAdapter):
-    """Trusts a corporate TLS proxy without giving up verification.
-
-    The proxy re-signs certificates without an Authority Key Identifier, which
-    Python 3.13+ rejects outright — so on a laptop behind it, every call here
-    dies with CERTIFICATE_VERIFY_FAILED even once the proxy's CA is trusted.
-    Keep full verification and drop only the strict flag, the same trade
-    bot.build_app() makes for the Slack client.
-
-    Vercel isn't behind the proxy, so in production this changes nothing.
-    """
-
-    def _context(self):
-        ctx = create_urllib3_context()
-        ctx.verify_flags &= ~ssl.VERIFY_X509_STRICT
-        return ctx
-
-    def init_poolmanager(self, *args, **kwargs):
-        kwargs["ssl_context"] = self._context()
-        return super().init_poolmanager(*args, **kwargs)
-
-    def proxy_manager_for(self, *args, **kwargs):
-        kwargs["ssl_context"] = self._context()
-        return super().proxy_manager_for(*args, **kwargs)
-
-
-_SESSION = None
-
-
-def _session():
-    """One pooled Session for the process. Also saves a TCP+TLS handshake per
-    command, which adds up when a doubles confirmation makes a dozen calls."""
-    global _SESSION
-    if _SESSION is None:
-        _SESSION = requests.Session()
-        if create_urllib3_context is not None:
-            _SESSION.mount("https://", _RelaxedStrictAdapter())
-    return _SESSION
-
-
-def _config():
-    url = os.environ.get("KV_REST_API_URL") or os.environ.get("UPSTASH_REDIS_REST_URL")
-    token = os.environ.get("KV_REST_API_TOKEN") or os.environ.get("UPSTASH_REDIS_REST_TOKEN")
-    return url, token
-
-
-def backend():
-    """'postgres', 'upstash' or None (nothing configured)."""
-    choice = (os.environ.get("TT_STORE") or "").strip().lower()
-    url, token = _config()
-    pg, up = bool(os.environ.get("DATABASE_URL")), bool(url and token)
-    if choice == "postgres":
-        return "postgres" if pg else None
-    if choice == "upstash":
-        return "upstash" if up else None
-    return "postgres" if pg else ("upstash" if up else None)
 
 
 def kv_available():
-    return backend() is not None
+    return bool(os.environ.get("DATABASE_URL"))
 
 
-def _post(path, payload, timeout):
-    """One command ("") or a batch ("/pipeline", "/multi-exec"), answered in
-    Upstash's JSON shapes whichever store holds the data."""
-    if backend() == "postgres":
-        import kv_pg
-        batch = path in ("/pipeline", "/multi-exec")
-        results = kv_pg.execute(payload if batch else [payload])
-        return [{"result": r} for r in results] if batch else {"result": results[0]}
-    return _upstash_post(path, payload, timeout)
+def _post(path, payload):
+    """Run one command (path "") or a batch ("/pipeline", "/multi-exec"). The tests put an
+    in-memory Redis in its place (tests/fake_kv.py)."""
+    import kv_pg
+    if not path:
+        return {"result": kv_pg.execute([payload])[0]}
+    return [{"result": r} for r in kv_pg.execute(payload)]
 
 
-def _upstash_post(path, payload, timeout):
-    url, token = _config()
-    if not (url and token):
-        raise RuntimeError("KV not configured")
-    r = _session().post(url.rstrip("/") + path, json=payload, timeout=timeout,
-                        headers={"Authorization": f"Bearer {token}"})
-    r.raise_for_status()
-    return r.json()
-
-
-def _command(cmd, timeout=10):
+def _command(cmd):
     """Run one Redis command (a list like ["HSET", key, field, val]) and return
-    its `result`. Raises requests.RequestException on transport/HTTP error."""
-    return _post("", [str(c) for c in cmd], timeout).get("result")
+    its `result`. Raises kv_pg.KVError, a requests.RequestException."""
+    return _post("", [str(c) for c in cmd]).get("result")
 
 
-def pipeline(cmds, timeout=15, atomic=False):
-    """Run several commands in one HTTP round trip; returns a list of results in
-    order.
+def pipeline(cmds, atomic=False):
+    """Run several commands in one round trip; returns a list of results in order.
 
-    By default not a transaction — Upstash runs them sequentially and a failure
-    surfaces as an {"error": …} entry, so this is for batching reads and
-    independent writes. `atomic=True` sends the same batch to /multi-exec
-    instead: still one round trip, but nothing else can interleave with it and
-    no reader sees half of it. Upstash discards a whole transaction on a syntax
-    or limit problem and answers with one {"error": …} rather than a list; that
-    is raised, because the caller's writes did not happen.
-
-    Pipelining saves round trips, not commands — Upstash bills each command in a
-    pipeline or a transaction separately. See mget() for the case where one
-    command can do the work of many.
+    Every batch is one transaction. `atomic=True` says that the caller depends on
+    it: nothing may interleave, and no reader may see half of it.
     """
     if not cmds:
         return []
-    body = _post("/multi-exec" if atomic else "/pipeline",
-                 [[str(c) for c in cmd] for cmd in cmds], timeout)
-    if isinstance(body, dict):
-        raise RuntimeError(f"transaction discarded: {body.get('error')}")
-    return [entry.get("result") for entry in body]
+    return [entry.get("result") for entry in
+            _post("/multi-exec" if atomic else "/pipeline", [[str(c) for c in cmd] for cmd in cmds])]
 
 
 MGET_CHUNK = 200   # keys per MGET; keeps one reply comfortably small
 
 
-def mget(keys, timeout=15):
+def mget(keys):
     """GET many keys as one command per MGET_CHUNK keys, in one round trip.
-
-    The difference from pipelined GETs is the bill, not the latency: a
-    pipeline of 120 GETs is 120 billed commands, one MGET of 120 keys is one.
-    Missing keys come back as None, in order, exactly like GET.
-    """
+    Missing keys come back as None, in order, exactly like GET."""
     keys = list(keys)
     if not keys:
         return []
     chunks = [keys[i:i + MGET_CHUNK] for i in range(0, len(keys), MGET_CHUNK)]
     if len(chunks) == 1:
-        return _command(["MGET", *chunks[0]], timeout) or []
+        return _command(["MGET", *chunks[0]]) or []
     out = []
-    for part in pipeline([["MGET", *chunk] for chunk in chunks], timeout):
+    for part in pipeline([["MGET", *chunk] for chunk in chunks]):
         out += part or []
     return out
 
@@ -215,7 +105,7 @@ def hmget(key, *fields):
 
 
 def hgetall(key):
-    """The hash as a dict (Upstash returns a flat [f1, v1, f2, v2, …])."""
+    """The hash as a dict (the answer is a flat [f1, v1, f2, v2, …])."""
     return unflatten(_command(["HGETALL", key]))
 
 
@@ -307,9 +197,7 @@ def expire(key, seconds):
 def scan(match="*", count=200):
     """Every key matching a pattern, following the cursor to the end.
 
-    Only used by the admin reset script. Note this database may be shared with
-    another bot, which is exactly why that script matches a prefix instead of
-    reaching for FLUSHDB.
+    Only used by the admin reset script.
     """
     keys, cursor = [], "0"
     while True:

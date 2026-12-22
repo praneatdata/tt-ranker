@@ -48,7 +48,7 @@ than leaving a trail. `/tt intro clear` takes it down altogether.
 
 1. Create the channel, set the topic and description
 2. `/invite @tt-ranker`
-3. Put the channel id in `TT_CHANNEL` on Vercel, redeploy
+3. Save the channel id as this repo's secret `TT_CHANNEL`, and run the deploy workflow
 4. `/tt sync` — puts everyone already in the channel on the ladder
 5. `/tt intro` → pin it
 6. Play something and `/tt log` it, so the first thing people see is a real result

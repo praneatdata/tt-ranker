@@ -1,10 +1,9 @@
 """
 The weekly standings post, and the sweep that ages unconfirmed matches in.
 
-Both run from Vercel Cron (see vercel.json). Neither scans history: the weekly
+Both are called by the server's timers. Neither scans history: the weekly
 movement numbers are incremented as matches are confirmed, the same trick
-pr-raiser uses for its PR counts, because a scan grows every week and would
-eventually outlive the serverless timeout.
+pr-raiser uses for its PR counts, because a scan grows every week.
 
 Posting is idempotent per week — a retry, or a stray request to the endpoint,
 can at worst re-run a week that was already announced, which is a no-op.
@@ -18,9 +17,7 @@ import store
 
 CHANNEL = os.environ.get("TT_CHANNEL", "")
 POSTED_KEY = "tt:standings:posted"
-# Who last called the cron endpoint. Vercel has been known to silently skip a
-# scheduled invocation; recording each hit means one request answers "did the
-# scheduler actually fire?" without digging through the log UI.
+# Who last called the cron endpoint, so one request answers "did the timer fire?".
 CALLS_KEY = "tt:standings:calls"
 
 
@@ -28,7 +25,7 @@ def record_invocation(user_agent, authorized=True, now=None):
     """Note that a cron endpoint was called. Never raises — diagnostics must not
     break the run they measure."""
     ua = (user_agent or "unknown")[:120]
-    kind = "cron" if "vercel-cron" in ua.lower() else "other"
+    kind = "cron" if ua.endswith(".timer") else "other"
     fields = {f"last_{kind}_at": store.stamp(now), f"last_{kind}_ua": ua}
     if not authorized:
         fields["last_denied_at"] = store.stamp(now)

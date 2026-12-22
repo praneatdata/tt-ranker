@@ -43,11 +43,7 @@ def expire_now(key):
                   'WHERE key = %s', (key,))
 
 
-def test_kv_routes_through_postgres_in_upstash_shapes(monkeypatch):
-    with pytest.MonkeyPatch.context() as m:   # the conftest's fake Upstash pair stays set
-        assert kv.backend() == "postgres"
-        m.setenv("TT_STORE", "upstash")
-        assert kv.backend() == "upstash"
+def test_kv_routes_through_postgres():
     kv.hset_many("tt:p:U1", {"rating": 1500, "name": "Asha"})
     assert kv.hgetall("tt:p:U1") == {"rating": "1500", "name": "Asha"}
     assert kv.pipeline([["HINCRBY", "tt:p:U1", "rating", 12], ["HGET", "tt:p:U1", "rating"]]) == [1512, "1512"]
@@ -194,36 +190,3 @@ def test_dropped_connections_are_retried_only_for_reads(monkeypatch):
         with pytest.raises(requests.RequestException):
             run(["INCR", "a"])
         assert len(calls) == 1
-
-
-# --- the one-time copy from Upstash -------------------------------------------
-
-def test_upstash_copy_is_exact_and_runs_once(monkeypatch, capsys):
-    import importlib.util
-    from tests.fake_kv import FakeRedis
-    spec = importlib.util.spec_from_file_location("migrate", "scripts/migrate_upstash_to_postgres.py")
-    migrate = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(migrate)
-
-    up = FakeRedis(diff=False)                  # stands in for Upstash
-    up.data.update({
-        "tt:p:U1": {"rating": "1512", "name": "Asha"},
-        "tt:wk:2026-50": {"U1": "3"},
-        "tt:players": {"U1", "U2"},
-        "tt:history:U1": ["m3", "m2", "m1"],
-        "tt:claim:abc": "1",
-        "tt:seq": "41",
-        "prwatch:a/b#1": {"U9": ""},            # pr-raiser's: never copied
-    })
-    up.ttl["tt:claim:abc"] = 3600
-    monkeypatch.setattr(kv, "_upstash_post", up.post)
-
-    assert migrate.main(["--dry-run"]) == 0
-    assert run(["EXISTS", "tt:p:U1"]) == [0]
-    assert migrate.main([]) == 0
-    assert "every key read back identical" in capsys.readouterr().out
-    assert run(["HGETALL", "tt:p:U1"], ["SMEMBERS", "tt:players"], ["LRANGE", "tt:history:U1", "0", "-1"],
-               ["GET", "tt:seq"], ["EXISTS", "prwatch:a/b#1"]) == \
-        [["name", "Asha", "rating", "1512"], ["U1", "U2"], ["m3", "m2", "m1"], "41", 0]
-    assert 3590 <= run(["TTL", "tt:claim:abc"])[0] <= 3600 and run(["TTL", "tt:seq"]) == [-1]
-    assert migrate.main([]) == 1                # Postgres has data now: never overwritten

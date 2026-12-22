@@ -107,7 +107,7 @@ def test_the_version_line_is_in_the_footer_of_every_page():
 # --- the route -------------------------------------------------------------
 
 @pytest.mark.parametrize("path", ["/releases", "/api/index/releases"])
-def test_the_page_is_served_whichever_path_vercel_hands_us(app, path):
+def test_the_page_is_served_whatever_is_in_front_of_the_path(app, path):
     with patch("bot.refresh_names"):
         response = app.get(path)
     assert response.status_code == 200

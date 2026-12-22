@@ -1,7 +1,7 @@
 """Where the ladder page used to live.
 
 It moved to web/pages/ladder.py when the other pages arrived and it stopped
-being *the* page. This shim keeps `import page` working — it is what the Vercel
+being *the* page. This shim keeps `import page` working — it is what the
 entry point and a good deal of the test suite say.
 """
 from web.pages.ladder import (  # noqa: F401

@@ -241,8 +241,8 @@ def test_a_missing_player_is_a_named_problem_not_a_blank_page():
     assert "Back to the ladder" in html
 
 
-def test_a_missing_database_says_which_variables_are_missing():
-    assert "KV_REST_API_URL" in errors.no_database()
+def test_a_missing_database_says_which_variable_is_missing():
+    assert "DATABASE_URL" in errors.no_database()
 
 
 def test_a_broken_page_keeps_its_detail_for_when_it_is_asked_for():
