@@ -154,6 +154,29 @@ def test_racing_claims_have_one_winner():
     assert run(["HGET", "h", "n"], ["LLEN", "l"]) == ["6", 6]
 
 
+def test_batches_touching_the_same_keys_in_another_order_do_not_block_each_other():
+    """Two matches saved at the same moment, with the same players on other sides."""
+    kv_pg.execute([["SET", "gone", "x", "PX", "1"], ["HSET", "p1", "n", "0"], ["HSET", "p2", "n", "0"]])
+    errors, gate = [], threading.Barrier(4)
+
+    def save(keys):
+        gate.wait()
+        try:
+            for _ in range(25):
+                kv_pg.execute([cmd for k in keys for cmd in (["LPUSH", f"hist:{k}", "m"], ["HINCRBY", k, "n", "1"])])
+                kv_pg.execute([["GET", "gone"], ["LRANGE", "hist:p1", "0", "-1"]])
+        except kv_pg.KVError as e:
+            errors.append(str(e))
+    threads = [threading.Thread(target=save, args=(keys,)) for keys in (["p1", "p2"], ["p2", "p1"]) * 2]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
+    assert kv_pg.execute([["HGET", "p1", "n"], ["HGET", "p2", "n"], ["LLEN", "hist:p1"]]) == ["100", "100", 100]
+
+
+
 def test_dropped_connections_are_retried_only_for_reads(monkeypatch):
     import psycopg
     calls = []

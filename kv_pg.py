@@ -7,7 +7,8 @@ here instead: kv_exec(cmds jsonb) interprets a whole batch inside the database
 and answers in Upstash's shapes (strings, integers, null, flat HGETALL arrays),
 so nothing above kv._post changes. One batch is one round trip and one
 transaction, so a pipeline costs what a single command does, and `atomic`
-batches (MULTI/EXEC) need nothing extra.
+batches (MULTI/EXEC) need nothing extra. Batches that write take turns on one
+lock, as they do in Redis, so two that touch the same keys can't deadlock.
 
 Data model, in schema PR_STORE_SCHEMA (default tt_ranker): one table per Redis
 type (kv_string, kv_hash, kv_set, kv_list) plus kv_expiry. A key lives in one
@@ -62,12 +63,22 @@ BEGIN
   RETURN n > 0;
 END $f$;
 
+-- One writing batch at a time, as in Redis; held until its transaction ends. It must come
+-- before any other lock, or two batches could each wait for what the other holds.
+CREATE OR REPLACE FUNCTION {s}.kv_write_turn() RETURNS void
+LANGUAGE sql SET search_path = pg_catalog, pg_temp AS $f$
+  SELECT pg_advisory_xact_lock(hashtext('{s} kv writes'))
+$f$;
+
 -- An expired key reads as absent: purge it before a command touches it.
 CREATE OR REPLACE FUNCTION {s}.kv_live(k text) RETURNS void
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $f$
 BEGIN
   IF EXISTS (SELECT 1 FROM {s}.kv_expiry WHERE key = k AND expires_at <= now()) THEN
-    PERFORM {s}.kv_drop(k);
+    PERFORM {s}.kv_write_turn();   -- a batch of reads holds nothing yet; and look again after the wait
+    IF EXISTS (SELECT 1 FROM {s}.kv_expiry WHERE key = k AND expires_at <= now()) THEN
+      PERFORM {s}.kv_drop(k);
+    END IF;
   END IF;
 END $f$;
 
@@ -110,9 +121,6 @@ BEGIN
   IF name NOT IN ('MGET', 'DEL', 'EXISTS', 'SCAN', 'PING') AND k IS NOT NULL THEN
     PERFORM {s}.kv_live(k);
   END IF;
-  IF name IN ('LPUSH', 'LTRIM', 'LREM') THEN   -- list positions are read-then-written: one writer per list
-    PERFORM pg_advisory_xact_lock(hashtext('kv_list:' || k));
-  END IF;
 
   CASE name
   WHEN 'PING' THEN RETURN to_jsonb('PONG'::text);
@@ -133,11 +141,8 @@ BEGIN
       ELSE RAISE EXCEPTION 'ERR syntax error in SET option %', a[i];
       END IF;
     END LOOP;
-    IF nx OR xx THEN   -- a claim: serialize racers on this key, then check
-      PERFORM pg_advisory_xact_lock(hashtext('kv_key:' || k));
-      IF nx AND {s}.kv_exists(k) THEN RETURN NULL; END IF;
-      IF xx AND NOT {s}.kv_exists(k) THEN RETURN NULL; END IF;
-    END IF;
+    IF nx AND {s}.kv_exists(k) THEN RETURN NULL; END IF;
+    IF xx AND NOT {s}.kv_exists(k) THEN RETURN NULL; END IF;
     DELETE FROM {s}.kv_hash WHERE key = k;   -- SET replaces a key of any type
     DELETE FROM {s}.kv_set WHERE key = k;
     DELETE FROM {s}.kv_list WHERE key = k;
@@ -311,6 +316,9 @@ CREATE OR REPLACE FUNCTION {s}.kv_exec(cmds jsonb) RETURNS jsonb
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $f$
 DECLARE out jsonb := '[]'::jsonb; c jsonb;
 BEGIN
+  IF EXISTS (SELECT 1 FROM jsonb_array_elements(cmds) x WHERE upper(x->>0) NOT IN ({reads})) THEN
+    PERFORM {s}.kv_write_turn();
+  END IF;
   FOR c IN SELECT x FROM jsonb_array_elements(cmds) WITH ORDINALITY t(x, o) ORDER BY o LOOP
     out := out || jsonb_build_array({s}.kv_one(c));
   END LOOP;
@@ -362,7 +370,8 @@ def install(conn, name=None):
             conn.execute("SELECT pg_advisory_xact_lock(hashtext('tt-ranker kv_pg install'))")
             if not conn.execute("SELECT 1 FROM pg_namespace WHERE nspname = %s", (name,)).fetchone():
                 conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(name)))
-            conn.execute(_SCHEMA_SQL.replace("{s}", _quoted(name)))
+            conn.execute(_SCHEMA_SQL.replace("{s}", _quoted(name)).replace(
+                "{reads}", ", ".join(f"'{c}'" for c in sorted(READ_ONLY))))
         _ready.add(name)
 
 
