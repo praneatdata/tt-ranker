@@ -1,14 +1,11 @@
 """
-HTTP Events API entry point — Vercel serverless function.
+HTTP entry point: Slack's events, the web pages, /debug and /cron/*. gunicorn serves `app`.
 
-vercel.json rewrites every path to /api/index/<original-path>, so this one
-function serves all routes. Vercel's platform may deliver the WSGI PATH_INFO as
-the original path ('/slack/events') or as the rewrite destination with the
-original appended ('/api/index/slack/events'); we route on the path *suffix* so
-it works either way.
+Routes go by the path's *suffix*, so anything in front of it is fine
+('/api/index/slack/events' is what Vercel used to send).
 
-Requires SLACK_BOT_TOKEN, SLACK_SIGNING_SECRET and the KV_REST_API_* pair in the
-Vercel project's environment variables.
+Requires SLACK_BOT_TOKEN, SLACK_SIGNING_SECRET and a store: DATABASE_URL, or the
+KV_REST_API_* pair.
 """
 import logging
 import os
@@ -32,7 +29,9 @@ try:
 
     from bot import build_app
 
-    bolt_app = build_app(process_before_response=True, token_verification=False)
+    # Slack wants an answer within 3 seconds. A handler's ack() is sent as that answer
+    # right away, and the work carries on in Bolt's thread pool.
+    bolt_app = build_app(process_before_response=False, token_verification=False)
     slack_request_handler = SlackRequestHandler(bolt_app)
 except Exception:
     _init_error = traceback.format_exc()

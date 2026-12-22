@@ -1,4 +1,11 @@
-"""The Vercel entry point: routing on the path suffix, cron auth, diagnostics."""
+"""The HTTP entry point: routing on the path suffix, answering Slack in time, cron auth,
+diagnostics."""
+import hashlib
+import hmac
+import os
+import threading
+import time
+import urllib.parse
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -23,6 +30,26 @@ def fake():
 
 def test_the_app_starts_up_clean():
     assert index._init_error is None
+
+
+def test_slack_is_answered_before_the_work_is_done(app, fake, monkeypatch):
+    """Slack gives up after 3 seconds ("operation_timeout"), and the database and Slack
+    calls of one command can take longer than that."""
+    go, done = threading.Event(), threading.Event()
+    who = type("Answer", (dict,), {"headers": {}})(ok=True, user_id="UB", bot_id="B1", team_id="T1")
+    monkeypatch.setattr("slack_sdk.WebClient.auth_test", lambda self, **kw: who)
+    monkeypatch.setattr("slack_bolt.context.respond.Respond.__call__", lambda self, *a, **kw: done.set())
+    monkeypatch.setattr("store.remember_handle", lambda *a: go.wait(3))
+    body = urllib.parse.urlencode({"command": "/tt", "text": "help", "user_id": "U1", "user_name": "ann",
+                                   "team_id": "T1", "channel_id": "C1", "response_url": "http://slack.test/"})
+    ts = str(int(time.time()))
+    signature = "v0=" + hmac.new(os.environ["SLACK_SIGNING_SECRET"].encode(), f"v0:{ts}:{body}".encode(),
+                                 hashlib.sha256).hexdigest()
+    answer = app.post("/slack/events", data=body, content_type="application/x-www-form-urlencoded",
+                      headers={"X-Slack-Request-Timestamp": ts, "X-Slack-Signature": signature})
+    assert answer.status_code == 200 and not done.is_set()
+    go.set()
+    assert done.wait(5)                        # and the work still gets done
 
 
 def test_the_root_is_a_health_check(app):
