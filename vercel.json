@@ -1,18 +1,6 @@
 {
-  "rewrites": [
-    {
-      "source": "/(.*)",
-      "destination": "/api/index/$1"
-    }
-  ],
-  "crons": [
-    {
-      "path": "/cron/sweep",
-      "schedule": "30 3 * * *"
-    },
-    {
-      "path": "/cron/standings",
-      "schedule": "0 4 * * 1"
-    }
-  ]
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "git": {
+    "deploymentEnabled": false
+  }
 }

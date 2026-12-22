@@ -680,7 +680,7 @@ Two knobs do most of the tuning:
 ## How it works
 
 ```
-Slack ──▶ /slack/events ──▶ api/index.py (Flask on Vercel)
+Slack ──▶ /slack/events ──▶ api/index.py (Flask under gunicorn)
                                  │
                                  ├─▶ bot.py        /tt, the buttons, all the Slack text
                                  ├─▶ parsing.py    what someone typed → a match
@@ -690,7 +690,7 @@ Slack ──▶ /slack/events ──▶ api/index.py (Flask on Vercel)
                                  ├─▶ kv.py         Upstash Redis REST — no SDK
                                  └─▶ standings.py  weekly post + the auto-confirm sweep
                                           ▲
-                                   Vercel Cron ──┘
+                                   server timers ┘
 ```
 
 | File | Purpose |
@@ -704,7 +704,7 @@ Slack ──▶ /slack/events ──▶ api/index.py (Flask on Vercel)
 | [standings.py](standings.py) | Weekly standings post, payday, and the daily sweeps. |
 | [prefetch.py](prefetch.py) | Everything a web page reads, batched into two round trips. |
 | [kv.py](kv.py) | Minimal Upstash Redis REST client: pipelines, transactions, `MGET`. |
-| [api/index.py](api/index.py) | Vercel entry point; also serves `/debug` and `/cron/*`. |
+| [api/index.py](api/index.py) | HTTP entry point; also serves `/debug` and `/cron/*`. |
 | [socket_mode.py](socket_mode.py) | Socket Mode entry point for local dev (no public URL). |
 | [manifest.yaml](manifest.yaml) | Slack app manifest (scopes, command, events, interactivity). |
 
@@ -761,7 +761,7 @@ that adds a trip has to change a number there to pass.
 
 1. <https://api.slack.com/apps> → **Create New App** → **From a manifest** → pick
    the workspace → paste [manifest.yaml](manifest.yaml).
-   Leave the placeholder URLs for now; you'll come back once Vercel is live.
+   Leave the placeholder URLs for now; you'll come back once it is deployed.
 2. **Install to Workspace**, then copy:
    - **OAuth & Permissions** → *Bot User OAuth Token* → `SLACK_BOT_TOKEN` (`xoxb-…`)
    - **Basic Information** → *Signing Secret* → `SLACK_SIGNING_SECRET`
@@ -770,34 +770,33 @@ that adds a trip has to change a number there to pass.
 
 ### 2. Database
 
-Vercel project → **Storage** → **Upstash for Redis** → Create. It sets
-`KV_REST_API_URL` and `KV_REST_API_TOKEN` on the project for you. Using Upstash
-directly instead, the `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` pair
-works too. The free tier is far more than an office ladder needs.
+Any Postgres: put its connection string in `DATABASE_URL`, and the tables are created
+on first use. Upstash Redis works too, with `KV_REST_API_URL` and `KV_REST_API_TOKEN`.
+When both are set, `TT_STORE=postgres|upstash` picks one.
 
-### 3. Vercel
+### 3. Settings
 
-Import the repo, then set under **Settings → Environment Variables**:
+In production these are the repo's Actions secrets (**Settings → Secrets and variables → Actions**):
 
 | Variable | Needed for |
 |---|---|
 | `SLACK_BOT_TOKEN` | always |
 | `SLACK_SIGNING_SECRET` | always — verifies requests really came from Slack |
-| `KV_REST_API_URL` / `KV_REST_API_TOKEN` | always — set by the Upstash integration |
+| `DATABASE_URL`, or `KV_REST_API_URL` / `KV_REST_API_TOKEN` | always — the database, see above |
 | `TT_CHANNEL` | the ladder's home channel — weekly standings land here, and joining it registers you |
-| `CRON_SECRET` | authenticates `/cron/*`; Vercel sends it automatically once set |
+| `CRON_SECRET` | authenticates `/cron/*` |
 | `TT_ADMINS` | optional — ids who can record a result without confirmation |
-| `TT_PUBLIC_URL` | optional — your deployment URL, so the bot can link the ladder page |
+| `TT_PUBLIC_URL` | optional — the site's address, so the bot can link the ladder page |
 | `TT_CHANNEL_NAME` | optional — e.g. `#table-tennis`, shown on the ladder page |
 
-Deploy. `vercel.json` rewrites every path to `api/index.py` and registers both
-cron jobs. **Environment variable changes need a redeploy to take effect.**
+Push to `main` to deploy (see [Running](#running)). **A changed secret takes effect on
+the next deploy.**
 
 ### 4. Point Slack at it
 
 Back in the Slack app, replace the three placeholder URLs with your deployment:
 
-- **Slash Commands** → `/tt` → `https://<your-app>.vercel.app/slack/events`
+- **Slash Commands** → `/tt` → `https://tt-ranker.vmock.fun/slack/events`
 - **Interactivity & Shortcuts** → on → same URL
   (required — the Confirm buttons and the log form don't work without it)
 - **Event Subscriptions** → on → same URL, and subscribe the bot to
@@ -821,9 +820,9 @@ ladder — auto-registration only catches people who join from now on.
 ### 5. Check it
 
 ```
-GET  https://<your-app>.vercel.app/               → "TT Ranker is running."
-GET  https://<your-app>.vercel.app/debug          → what's configured, init status
-GET  https://<your-app>.vercel.app/debug?ladder=1 → players, pending, cron history
+GET  /               → "TT Ranker is running."
+GET  /debug          → what's configured, init status
+GET  /debug?ladder=1 → players, pending, cron history
 ```
 
 Then in Slack: `/tt help`, `/tt register`, and log a match against a colleague.
@@ -832,28 +831,30 @@ Then in Slack: `/tt help`, `/tt register`, and log a match against a colleague.
 
 ## Running
 
-**Vercel (production).** Push to the default branch. Two cron jobs are registered:
+**Scheduled jobs.** Two timers on the server call them:
 
 | Job | Schedule (UTC) | What |
 |---|---|---|
-| `/cron/sweep` | `30 3 * * *` daily | applies matches nobody confirmed in 24h |
-| `/cron/standings` | `0 4 * * 1` Mondays | posts last week's ladder to `TT_CHANNEL` |
+| `/cron/sweep` | 03:40 daily | applies matches nobody confirmed in 24h |
+| `/cron/standings` | 04:10 on Mondays | posts last week's ladder to `TT_CHANNEL` |
 
 Both are safe to call by hand — the weekly post claims its week and the sweep
 claims each match, so a retry can't double-post or double-rate. Add `?dry=1` to
 either to see what it *would* do without doing it.
 
-**vmock box (https://tt-ranker.vmock.fun).** `.github/workflows/deploy.yml` runs the
-tests on every push and pull request; a push to `main` then deploys to the box, which
+**Production (https://tt-ranker.vmock.fun).** `.github/workflows/deploy.yml` runs the
+tests on every push and pull request; a push to `main` then deploys to our server, which
 builds that commit itself and runs `api/index.py` under gunicorn. Its data lives in
 Postgres (`DATABASE_URL`): `kv_pg.py` runs the same Redis commands kv.py sends, inside
 Postgres, one round trip per pipeline, in Upstash's answer shapes, so nothing above
 `kv._post` changed. `scripts/migrate_upstash_to_postgres.py` copied Upstash over once and
 verified every key. With `TEST_DATABASE_URL` set, the whole test suite also checks each
 command against Postgres (tests/fake_kv.py). Its env comes from this repo's Actions
-secrets, named as in `.env.example`. The box runs both cron jobs too, ten minutes after Vercel's slots, so
-whichever comes second is a no-op. After changing a secret, run the workflow again
+secrets, named as in `.env.example`. After changing a secret, run the workflow again
 (Actions → deploy → Run workflow).
+
+Vercel is no longer used. `vercel.json` is only there to stop it from deploying pushes,
+and can go once the old Vercel project is deleted.
 
 **Local (Socket Mode).** No public URL needed; enable Socket Mode on the app and
 add an app-level token with `connections:write`.
@@ -866,7 +867,7 @@ cp .env.example .env     # fill it in
 
 Behind a TLS-intercepting corporate proxy, local runs also need
 `REQUESTS_CA_BUNDLE=vmock-ca.crt` — the proxy's CA is committed here for that.
-(Vercel isn't behind it, so production needs nothing.)
+(The server isn't behind it, so production needs nothing.)
 
 **Tests.** 259 of them, no network, no database.
 
@@ -880,9 +881,6 @@ real command construction, the real hash unflattening and the real pipelining.
 
 ## Notes
 
-- `socket_mode.py` must **not** be renamed to `app.py` / `main.py` / `index.py` /
-  `server.py` — Vercel's zero-config Python detection would serve it instead of
-  `api/index.py`.
 - The corporate TLS proxy re-signs certificates without an Authority Key
   Identifier, which Python 3.13+ rejects; `bot.build_app()` keeps full
   verification but clears `VERIFY_X509_STRICT`.
@@ -897,7 +895,7 @@ real command construction, the real hash unflattening and the real pipelining.
 
 ## The ladder page
 
-`https://<your-app>.vercel.app/ladder` — a live, public, read-only page. Put it in
+`https://tt-ranker.vmock.fun/ladder` — a live, public, read-only page. Put it in
 the channel topic so people can check where they stand without running a command.
 
 It answers one question, in this order: **did I move?** The rating is the loudest
